@@ -5,6 +5,7 @@ import {
     ChevronDown, ChevronRight, CheckCircle, Circle, Play, ExternalLink, 
     Youtube, Search, Filter, BookOpen, Target, Flame, Trophy, X, Loader2
 } from 'lucide-react';
+import { getLeetCodeSolved } from '../utils/extension';
 import { API_URL } from '../config';
 
 // Helper to extract slug from platform URL
@@ -12,11 +13,11 @@ const extractSlug = (url, platform) => {
     try {
         if (platform === 'leetcode') {
             // https://leetcode.com/problems/two-sum/ -> two-sum
-            const match = url.match(/\/problems\/([^\/]+)/);
+            const match = url.match(/\/problems\/([^/?#]+)/);
             return match ? match[1] : null;
         } else if (platform === 'geeksforgeeks') {
             // https://www.geeksforgeeks.org/problems/count-digits5716/1 -> count-digits5716
-            const match = url.match(/\/problems\/([^\/]+)/);
+            const match = url.match(/\/problems\/([^/?#]+)/);
             return match ? match[1] : null;
         }
         return null;
@@ -61,7 +62,6 @@ const A2ZBrowser = ({ onOpenProblem, user }) => {
         setSolvedProblems(localSolved);
 
         const token = localStorage.getItem('codeplay_token');
-        const lcUsername = user?.platforms?.leetcode;
         const allSolvedSlugs = new Set();
 
         // 2. Fetch accepted submissions from our DB
@@ -73,44 +73,9 @@ const A2ZBrowser = ({ onOpenProblem, user }) => {
               }).catch(() => {})
             : Promise.resolve();
 
-        // 3. Fetch ALL solved from LeetCode API via extension cookies
-        const lcApiPromise = new Promise((resolve) => {
-            const handler = (event) => {
-                if (event.data?.type === "CODEPLAY_COOKIES_RECEIVED") {
-                    window.removeEventListener("message", handler);
-                    const payload = event.data.payload;
-                    if (payload?.success && payload.cookie && payload.csrfToken) {
-                        const authToken = localStorage.getItem('codeplay_token');
-                        fetch(`${API_URL}/api/leettools/solved`, {
-                            method: "POST",
-                            headers: { 
-                                "Content-Type": "application/json",
-                                ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
-                            },
-                            body: JSON.stringify({ 
-                                cookie: payload.cookie, 
-                                csrfToken: payload.csrfToken, 
-                                ...(lcUsername ? { username: lcUsername } : {})
-                            })
-                        })
-                        .then(r => r.json())
-                        .then(data => {
-                            if (data.success && data.solved) {
-                                data.solved.forEach(s => allSolvedSlugs.add(s));
-                                console.log(`[A2ZBrowser] LeetCode API: ${data.solved.length} solved loaded`);
-                            }
-                            resolve();
-                        })
-                        .catch(() => resolve());
-                    } else {
-                        resolve(); // Extension available but no cookies
-                    }
-                }
-            };
-            window.addEventListener("message", handler);
-            window.postMessage({ type: "CODEPLAY_FETCH_COOKIES" }, "*");
-            setTimeout(() => { window.removeEventListener("message", handler); resolve(); }, 10000);
-        });
+        const lcApiPromise = getLeetCodeSolved()
+            .then(slugs => slugs.forEach(slug => allSolvedSlugs.add(slug)))
+            .catch(() => {}); // Keep manual and CodePlay progress available offline.
 
         // 4. Merge all solved slugs into A2Z problem IDs
         Promise.all([dbPromise, lcApiPromise]).then(() => {
@@ -291,6 +256,7 @@ const A2ZBrowser = ({ onOpenProblem, user }) => {
                                    platform === 'codingninjas' ? 'CodingNinjas' : platform;
             onOpenProblem({
                 provider: platform,
+                ...(platform === 'leetcode' && { titleSlug: slug }),
                 id: problem.id,
                 title: problem.title,
                 difficulty: problem.difficulty,

@@ -13,16 +13,16 @@ import TestPanel from "./TestPanel";
 import { generateCppRunner } from "../utils/cppRunner"; 
 import { generateJavaRunner } from "../utils/javaRunner"; 
 import { generatePythonRunner } from "../utils/pythonRunner"; 
+import { detectExtension, getCodeforcesHandle, submitToLeetCode } from "../utils/extension";
+import { prepareLeetCodeSubmission, formatLeetCodeVerdict, leetCodeSnippet } from "../utils/leetcode";
 import { executeCode } from "../utils/execution"; 
 import ProblemBrowser from "./ProblemBrowser"; 
 import CP31Browser from "./CP31Browser";
 import A2ZBrowser from "./A2ZBrowser";
 import ProblemPreview from "./ProblemPreview"; 
 import ErrorBoundary from "./ErrorBoundary"; 
-import useDebounce from "../hooks/useDebounce"; 
 import { useParams, useNavigate } from "react-router-dom"; 
 import { API_URL } from "../config"; 
-import io from "socket.io-client";
 import { useAuth } from "../context/AuthContext";
 import { Code2, Play, Share2, PanelBottom, Globe, FileCode, ShieldAlert, FlaskConical, X, Settings, Zap, Mic, MicOff, PhoneOff, Headphones, VolumeX, Download, ExternalLink, Puzzle } from "lucide-react"; 
 import { useVoiceChat } from "../hooks/useVoiceChat"; 
@@ -45,7 +45,7 @@ import { stringToColor } from "../utils/colors";
 export default function Workspace() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, loading: authLoading } = useAuth(); 
+  const { user, loading: authLoading, fetchWithAuth } = useAuth();
 
   const [logs, setLogs] = useState([]);
   const [consoleOpen, setConsoleOpen] = useState(true);
@@ -53,12 +53,12 @@ export default function Workspace() {
 
   // --- HOOKS ---
   const { 
-      socket, accessStatus, setAccessStatus, waitMessage, activeUsers, pendingGuests, 
+      socket, accessStatus, setAccessStatus, waitMessage, setWaitMessage, activeUsers, pendingGuests,
       hostUserId, isHost, hostOnline, isReadOnly, handleGrant, handleDeny, handleLeaveRoom 
   } = useWorkspaceSocket({ id, user, authLoading, setAuthModalOpen, setLogs });
 
   const { 
-      files, setFiles, activeFile, setActiveFile, activeCodeRef, activeCode, setActiveCode, debouncedCode, 
+      files, setFiles, activeFile, setActiveFile, activeCodeRef, activeCode, setActiveCode,
       handleFileSelect, handleFileCreate, handleFileDeleteRequest, handleFileDeleteConfirm, 
       deleteConfirm, setDeleteConfirm 
   } = useWorkspaceFiles({ id, user, socket, accessStatus, isHost, hostUserId, isReadOnly, setLogs, setAuthModalOpen });
@@ -151,32 +151,13 @@ export default function Workspace() {
     try { return sessionStorage.getItem("ext_banner_dismissed") === "1"; } catch { return false; }
   });
 
-  // Detect extension on mount by sending a ping
   useEffect(() => {
-    let timeout;
-    const handlePong = (event) => {
-      if (event.data?.type === "CODEPLAY_PONG" || event.data?.type === "CODEPLAY_COOKIES_RECEIVED" || event.data?.type === "CODEPLAY_SUBMIT_RESULT" || event.data?.type === "CODEPLAY_CF_HANDLE_RESULT") {
-        setExtensionDetected(true);
-        window.removeEventListener("message", handlePong);
-        clearTimeout(timeout);
-      }
-    };
-    window.addEventListener("message", handlePong);
-    // Send a ping that the extension content script should respond to
-    window.postMessage({ type: "CODEPLAY_PING" }, "*");
-    // Also try fetching CF handle as a secondary check
-    window.postMessage({ type: "CODEPLAY_FETCH_CF_HANDLE" }, "*");
-    timeout = setTimeout(() => {
-      setExtensionDetected(prev => prev === null ? false : prev);
-      window.removeEventListener("message", handlePong);
-    }, 3000);
-    return () => {
-      window.removeEventListener("message", handlePong);
-      clearTimeout(timeout);
-    };
+    let active = true;
+    detectExtension().then(helper => {
+      if (active) setExtensionDetected(Boolean(helper));
+    });
+    return () => { active = false; };
   }, []);
-
-
 
   // Persist Right Panel
   useEffect(() => {
@@ -254,8 +235,6 @@ export default function Workspace() {
     setIsPreviewOpen: setIsRecordingPreviewOpen,
     // Webcam actions
     toggleWebcam,
-    startWebcam,
-    stopWebcam,
     setWebcamPosition
   } = useScreenRecording();
 
@@ -270,7 +249,7 @@ export default function Workspace() {
 
       window.addEventListener("auth:expired", handleAuthExpired);
       return () => window.removeEventListener("auth:expired", handleAuthExpired);
-  }, []);
+  }, [setAccessStatus, setWaitMessage]);
 
   // Socket listeners were extracted to custom hooks useWorkspaceSocket and useWorkspaceFiles
   
@@ -389,7 +368,7 @@ export default function Workspace() {
             message: `✗ Test ${testNumber} ERROR (${executionTime}ms): ${err.message || "Execution failed"}` 
         }]);
     }
-  }, [activeFile, rightPanel, testCases, user]);
+  }, [activeFile, activeCodeRef, rightPanel, testCases, setTestCases, user]);
 
     // --- AUTOSAVE & STATE SYNC (Moved to top level) ---
     useEffect(() => {
@@ -425,7 +404,7 @@ export default function Workspace() {
         }, 3000); // 3 seconds debounce
 
         return () => clearTimeout(timeout);
-    }, [activeCode, activeFile?._id, isHost, hostUserId]); // Only re-run if code or file changes
+    }, [activeCode, activeFile, setFiles, isHost, hostUserId]); // Only re-run if code or file changes
 
 
   // Track if submission is in progress to prevent double submissions
@@ -506,7 +485,7 @@ export default function Workspace() {
             // Listen for progress updates
             const handleProgress = (progressData) => {
                 if (progressData.submissionId !== submissionId) return;
-                const { testNumber, totalTests, verdict, passed, time } = progressData;
+                const { testNumber, totalTests, verdict, time } = progressData;
                 if (testNumber === 0) return; // Initial "Judging" event
 
                 const icon = verdict === "AC" ? "\u2713" : "\u2717";
@@ -522,7 +501,7 @@ export default function Workspace() {
             const handleResult = (resultData) => {
                 if (resultData.submissionId !== submissionId) return;
 
-                // Clean up listeners
+                clearTimeout(judgeTimer);
                 socket.off("cses:judge:progress", handleProgress);
                 socket.off("cses:judge:result", handleResult);
 
@@ -568,10 +547,10 @@ export default function Workspace() {
             socket.on("cses:judge:result", handleResult);
 
             // Timeout fallback (5 minutes)
-            setTimeout(() => {
+            const judgeTimer = setTimeout(() => {
                 socket.off("cses:judge:progress", handleProgress);
                 socket.off("cses:judge:result", handleResult);
-                if (submissionInProgressRef.current) {
+                if (submissionIdRef.current === currentSubmissionId && submissionInProgressRef.current) {
                     setLogs(prev => [...prev, { type: "error", message: "[CSES Judge] Judging timed out. Check your submissions page." }]);
                     submissionInProgressRef.current = false;
                     setIsSubmitting(false);
@@ -611,10 +590,6 @@ export default function Workspace() {
         setLogs(prev => [...prev, { type: "info", message: `Submitting problem ${contestId}${index} to Codeforces...` }]);
         setConsoleOpen(true);
 
-        // Debug: Log code hash to verify it's different
-        const codeHash = codeToSubmit.length + '-' + codeToSubmit.slice(0, 50).replace(/\s/g, '');
-        console.log(`[Submit] Code signature: ${codeHash}`);
-
         const langMap = {
             cpp: "54",      // GNU C++17
             python: "31",   // Python 3.8.10
@@ -632,10 +607,14 @@ export default function Workspace() {
 
         // Capture the submission ID for this specific handler
         const handlerSubmissionId = currentSubmissionId;
+        const submittedAt = Math.floor(Date.now() / 1000);
+        const requestId = crypto.randomUUID();
         const handleResult = (event) => {
-            if (event.data.type === "CODEPLAY_SUBMIT_RESULT") {
+            if (event.source === window && event.origin === window.location.origin && event.data?.type === "CODEPLAY_SUBMIT_RESULT") {
+                if (event.data.requestId && event.data.requestId !== requestId) return;
                 window.removeEventListener("message", handleResult);
-                
+                clearTimeout(submitTimer);
+
                 // Ignore if this is a stale handler from an old submission
                 if (submissionIdRef.current !== handlerSubmissionId) {
                     console.log(`[Submit] Ignoring stale result for submission #${handlerSubmissionId}`);
@@ -655,21 +634,26 @@ export default function Workspace() {
                          if (!targetHandle) return;
                          setLogs(prev => [...prev, { type: "info", message: `Polling verdict for ${targetHandle}...` }]);
                          let attempts = 0;
+                         let finished = false;
                          const pollInterval = setInterval(() => {
                             attempts++;
-                            if (attempts > 30) { clearInterval(pollInterval); return; } 
+                            if (attempts > 30) {
+                                clearInterval(pollInterval);
+                                setLogs(prev => [...prev, { type: "info", message: "Verdict still unavailable. Check your Codeforces submissions." }]);
+                                return;
+                            }
 
                             fetch(`https://codeforces.com/api/user.status?handle=${targetHandle}&from=1&count=5`)
                                 .then(r => r.json())
                                 .then(data => {
                                     if (data.status === "OK") {
                                         const submission = data.result.find(s => 
-                                            s.contestId == contestId && s.problem.index == index
+                                            s.contestId == contestId && s.problem.index == index && s.creationTimeSeconds >= submittedAt - 5
                                         );
-                                        if (submission) {
+                                        if (submission && !finished) {
 
                                             const verdict = submission.verdict;
-                                            if (verdict === "TESTING") {
+                                            if (!verdict || verdict === "TESTING") {
                                                  const testCount = submission.passedTestCount + 1;
                                                  setLogs(prev => {
                                                      // Remove previous "Running on test" logs to avoid clutter
@@ -677,6 +661,7 @@ export default function Workspace() {
                                                      return [...filtered, { type: "info", message: `Running on test ${testCount}...` }];
                                                  });
                                             } else {
+                                                finished = true;
                                                 clearInterval(pollInterval);
                                                 const isAc = verdict === "OK";
                                                 setLogs(prev => {
@@ -712,35 +697,14 @@ export default function Workspace() {
                          }, 2000);
                     };
 
-                    let handle = localStorage.getItem("cf_handle");
+                    const handle = res.handle || localStorage.getItem("cf_handle");
                     if (handle) {
                         startPolling(handle);
                     } else {
-                        // Try Fetching from Extension
-                        // setLogs(prev => [...prev, { type: "info", message: "Fetching Codeforces handle from Extension..." }]);
-                        const hHandler = (evt) => {
-                            if (evt.data.type === "CODEPLAY_CF_HANDLE_RESULT") {
-                                window.removeEventListener("message", hHandler);
-                                const res = evt.data.payload;
-                                if (res.success && res.handle) {
-                                    localStorage.setItem("cf_handle", res.handle);
-                                    startPolling(res.handle);
-                                } else {
-                                    // Fallback
-                                    startPolling(user?.username);
-                                }
-                            }
-                        };
-                        window.addEventListener("message", hHandler);
-                        window.postMessage({ type: "CODEPLAY_FETCH_CF_HANDLE" }, "*");
-                        // Timeout Fallback
-                        setTimeout(() => {
-                            window.removeEventListener("message", hHandler);
-                            if (!handle) startPolling(user?.username);
-                        }, 3000);
+                        getCodeforcesHandle().then(startPolling).catch(() => {
+                            setLogs(prev => [...prev, { type: "info", message: "Could not determine your Codeforces handle. Check your verdict on Codeforces." }]);
+                        });
                     }
-
-
                 } else {
                     const err = typeof res.error === 'object' ? JSON.stringify(res.error) : String(res.error || "Unknown Error");
                     setLogs(prev => [...prev, { type: "error", message: `Codeforces Error: ${err}` }]);
@@ -749,11 +713,11 @@ export default function Workspace() {
         };
 
         window.addEventListener("message", handleResult);
-        window.postMessage({ type: "CODEPLAY_SUBMIT_CODEFORCES", payload }, "*");
+        window.postMessage({ type: "CODEPLAY_SUBMIT_CODEFORCES", requestId, payload }, window.location.origin);
         
         // Store the submission ID for this timeout
         const timeoutSubmissionId = currentSubmissionId;
-        setTimeout(() => {
+        const submitTimer = setTimeout(() => {
              window.removeEventListener("message", handleResult);
              // Only reset if this is still the same submission
              if (submissionIdRef.current === timeoutSubmissionId) {
@@ -771,191 +735,44 @@ export default function Workspace() {
         return;
     }
 
-    // --- AUTOSAVE & STATE SYNC ---
-
-
-    let cookie = null;
-    let csrfToken = null;
-    
-    // ALWAYS fetch fresh credentials from extension for LeetCode submissions
-    setLogs(prev => [...prev, { type: "info", message: "Fetching LeetCode credentials from extension..." }]);
+    // Snapshot the file and problem together. They may change while the judge runs.
     setConsoleOpen(true);
-
-    try {
-        const data = await new Promise((resolve, reject) => {
-            const handler = (event) => {
-                if (event.data.type === "CODEPLAY_COOKIES_RECEIVED") {
-                    window.removeEventListener("message", handler);
-                    resolve(event.data.payload);
-                }
-            };
-            window.addEventListener("message", handler);
-            window.postMessage({ type: "CODEPLAY_FETCH_COOKIES" }, "*");
-            setTimeout(() => {
-                window.removeEventListener("message", handler);
-                reject(new Error("Timeout: Extension not responding."));
-            }, 5000);
-        });
-
-        if (data.success) {
-            cookie = data.cookie;
-            csrfToken = data.csrfToken;
-            console.log("[LeetCode] Got fresh credentials from extension");
-        } else {
-            throw new Error(data.error || "Extension returned failure.");
-        }
-    } catch (e) {
-        console.error(e);
-        setLogs(prev => [...prev, { type: "error", message: `Failed to get LeetCode credentials: ${e.message}. Make sure extension is installed and you're logged into LeetCode.` }]);
-        submissionInProgressRef.current = false;
-        setIsSubmitting(false);
-        return;
-    }
-    
-    setLogs(prev => [...prev, { type: "info", message: "Submitting to LeetCode..." }]);
-    setConsoleOpen(true);
-
     try {
         const problem = rightPanel.data;
-        
-        // Validate required fields for LeetCode submission
-        if (!problem.titleSlug || !problem.questionId) {
-            setLogs(prev => [...prev, { type: "error", message: `Missing LeetCode data: titleSlug=${problem.titleSlug}, questionId=${problem.questionId}. Try reloading the problem.` }]);
-            setIsSubmitting(false);
-            submissionInProgressRef.current = false;
-            return;
+        if (viewMode === "problem_full" && problem.provider === "leetcode") {
+            throw new Error("Open your solution in the editor before submitting. Use Code Now to select a language.");
         }
-        
-        let codeToSubmit = activeCode;
-        
-        if (codeToSubmit.includes("int main() {")) {
-             codeToSubmit = codeToSubmit.split("int main() {")[0];
-        }
-
-        // Map internal language names to LeetCode's expected lang slugs
-        const leetcodeLangMap = {
-            cpp: "cpp",
-            java: "java",
-            python: "python3",
-            javascript: "javascript"
-        };
-        const leetcodeLang = leetcodeLangMap[activeFile?.language] || "cpp";
-
-        const authToken = localStorage.getItem("codeplay_token");
-        const res = await fetch(`${API_URL}/api/leettools/submit`, {
-            method: "POST",
-            headers: { 
-                "Content-Type": "application/json",
-                ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
-            },
-            body: JSON.stringify({
-                slug: problem.titleSlug,
-                questionId: problem.questionId,
-                lang: leetcodeLang,
-                code: codeToSubmit,
-                cookie,
-                csrfToken
-            })
+        const language = activeFile?.language;
+        const payload = prepareLeetCodeSubmission(problem, language, activeCode);
+        setLogs(prev => [...prev, { type: "info", message: `Submitting ${payload.slug} to LeetCode...` }]);
+        const { result } = await submitToLeetCode(payload, submissionId => {
+            setLogs(prev => [...prev, { type: "info", message: `LeetCode received submission #${submissionId}. Judging...` }]);
         });
-        
-        const data = await res.json();
-        
-        if (res.status === 403 || (data.error && data.error.includes("authenticated"))) {
-             setLogs(prev => [...prev, { type: "error", message: "LeetCode Authentication Failed (403). Please make sure you're logged into LeetCode in your browser, then try again." }]);
-             setIsSubmitting(false);
-             submissionInProgressRef.current = false;
-             return;
-        }
+        const verdict = formatLeetCodeVerdict(result);
+        setLogs(prev => [...prev, verdict]);
 
-        if (data.success) {
-             const result = data.result;
-             const isSuccess = result.status_msg === "Accepted";
-             
-             let message = `LeetCode Verdict: ${result.status_msg}`;
-             
-             if (isSuccess) {
-                 message += `\n✅ Runtime: ${result.status_runtime} (Beats ${result.runtime_percentile?.toFixed(1) || '?'}%)`;
-                 message += `\n✅ Memory: ${result.status_memory} (Beats ${result.memory_percentile?.toFixed(1) || '?'}%)`;
-             } else {
-                 // Show failed test case details
-                 if (result.status_msg === "Wrong Answer") {
-                     message += `\n\n❌ Failed Test Case:`;
-                     if (result.input_formatted || result.input) {
-                         message += `\n📥 Input:\n${result.input_formatted || result.input}`;
-                     }
-                     if (result.expected_output) {
-                         message += `\n\n✅ Expected Output:\n${result.expected_output}`;
-                     }
-                     if (result.code_output) {
-                         message += `\n\n❌ Your Output:\n${result.code_output}`;
-                     }
-                     if (result.total_testcases && result.total_correct) {
-                         message += `\n\n📊 Passed: ${result.total_correct}/${result.total_testcases} test cases`;
-                     }
-                 } else if (result.status_msg === "Runtime Error") {
-                     message += `\n\n💥 Runtime Error:`;
-                     if (result.runtime_error) {
-                         message += `\n${result.runtime_error}`;
-                     }
-                     if (result.last_testcase) {
-                         message += `\n\n📥 Last Test Case:\n${result.last_testcase}`;
-                     }
-                 } else if (result.status_msg === "Compile Error") {
-                     message += `\n\n🔧 Compile Error:`;
-                     if (result.compile_error) {
-                         message += `\n${result.compile_error}`;
-                     }
-                 } else if (result.status_msg === "Time Limit Exceeded") {
-                     message += `\n\n⏱️ Time Limit Exceeded`;
-                     if (result.last_testcase) {
-                         message += `\n📥 Last Test Case:\n${result.last_testcase}`;
-                     }
-                     if (result.total_testcases && result.total_correct) {
-                         message += `\n\n📊 Passed: ${result.total_correct}/${result.total_testcases} test cases`;
-                     }
-                 } else if (result.status_msg === "Memory Limit Exceeded") {
-                     message += `\n\n💾 Memory Limit Exceeded`;
-                     if (result.last_testcase) {
-                         message += `\n📥 Last Test Case:\n${result.last_testcase}`;
-                     }
-                 }
-             }
-             
-             setLogs(prev => [...prev, { 
-                 type: isSuccess ? "success" : "error", 
-                 message 
-             }]);
-             
-             // Also log the full result for debugging
-             console.log("[LeetCode] Full result:", result);
-             
-             // SAVE TO DB (just like Codeforces)
-             const token = localStorage.getItem("codeplay_token");
-             if (token) {
-                 fetch(`${API_URL}/api/submissions`, {
-                     method: "POST",
-                     headers: { 
-                         "Content-Type": "application/json",
-                         Authorization: `Bearer ${token}`
-                     },
-                     body: JSON.stringify({
-                         problemId: problem.titleSlug,
-                         problemName: problem.title || problem.titleSlug,
-                         platform: "leetcode",
-                         code: codeToSubmit,
-                         language: activeFile?.language || "cpp",
-                         verdict: isSuccess ? "Accepted" : result.status_msg,
-                         visibility: "public"
-                     })
-                 }).catch(e => console.error("Failed to save LeetCode submission:", e));
-             }
-        } else {
-             setLogs(prev => [...prev, { type: "error", message: `Submission Error: ${data.error || "Unknown error"}` }]);
+        // Saving history is independent of the judge. A failed save must never resubmit code.
+        if (user) {
+            fetchWithAuth(`${API_URL}/api/submissions`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    problemId: payload.slug,
+                    problemName: problem.title || payload.slug,
+                    platform: "leetcode",
+                    code: payload.code,
+                    language,
+                    verdict: result.status_msg,
+                    visibility: "public"
+                })
+            }).then(response => {
+                if (!response.ok) throw new Error("History unavailable");
+            }).catch(() => {
+                setLogs(prev => [...prev, { type: "error", message: "LeetCode returned a verdict, but CodePlay could not save it to your history." }]);
+            });
         }
-
     } catch (err) {
-        console.error(err);
-        setLogs(prev => [...prev, { type: "error", message: "Submission Failed." }]);
+        setLogs(prev => [...prev, { type: "error", message: err.message }]);
     } finally {
         setIsSubmitting(false);
         submissionInProgressRef.current = false;
@@ -963,7 +780,6 @@ export default function Workspace() {
   };
 
   function handleCopyLink() {
-      const url = window.location.href.replace('editor', 'share');
       setShareUrl(window.location.href);
       setShareModalOpen(true);
   }
@@ -999,7 +815,7 @@ export default function Workspace() {
         });
         const data = await res.json();
         return data.result || "AI is thinking...";
-    } catch (error) { return "Error: Could not reach the AI server."; }
+    } catch { return "Error: Could not reach the AI server."; }
   }
 
     const handleCodeNow = async (problem) => {
@@ -1018,46 +834,16 @@ export default function Workspace() {
         
         // 1. Prepare Content & Tests based on Language
         let initialCode = "";
-        let initialTests = [];
-        
-        console.log("Code Now Triggered for:", problem, "Language:", language);
 
-        // 0. Ensure we have snippets (LeetCode specific)
-        let fullProblem = problem;
-        if (problem.provider === "leetcode" && !problem.snippets) {
-                 // ... Fetch logic remains similar but maybe adapt for language ...
-        }
-
-        // --- FOR LEETCODE: Use starter code from snippets ---
-        if (problem.provider === "leetcode" && problem.snippets && Array.isArray(problem.snippets)) {
-            // Map our language names to LeetCode's langSlug
-            const langSlugMap = {
-                "cpp": "cpp",
-                "java": "java", 
-                "python": "python3",
-                "javascript": "javascript"
-            };
-            const targetSlug = langSlugMap[language] || language;
-            
-            // Find the matching snippet
-            const snippet = problem.snippets.find(s => s.langSlug === targetSlug || s.lang?.toLowerCase().includes(language));
-            
-            if (snippet && snippet.code) {
-                // LeetCode snippets don't include headers - add them for C++
-                if (language === "cpp") {
-                    initialCode = `#include <bits/stdc++.h>
-using namespace std;
-
-${snippet.code}`;
-                } else {
-                    initialCode = snippet.code;
-                }
-                console.log("[LeetCode] Using starter code for", language);
+        if (problem.provider === "leetcode") {
+            const snippet = leetCodeSnippet(problem.snippets, language);
+            if (snippet) {
+                initialCode = language === "cpp" ? `#include <bits/stdc++.h>\nusing namespace std;\n\n${snippet}` : snippet;
+            } else {
+                setConsoleOpen(true);
+                setLogs(prev => [...prev, { type: "info", message: "LeetCode starter code unavailable. Use the solution signature from the problem page." }]);
             }
-        }
-        
-        // --- FALLBACK: Use CP template if no LeetCode snippet found ---
-        if (!initialCode || initialCode.trim().length === 0) {
+        } else {
             if (language === "cpp") {
                  const userTmp = localStorage.getItem("user_cpp_template");
                  if (userTmp && userTmp.trim().length > 0) {
@@ -1124,7 +910,7 @@ rl.on('line', (line) => {
         if (language === "java") {
             // For Java, create unique filename based on problem slug
             // Convert slug like "two-sum" to "TwoSum.java"
-            const slug = problem.titleSlug || problem.id || "Solution";
+            const slug = String(problem.titleSlug || problem.id || "Solution");
             const javaClassName = slug
                 .split('-')
                 .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
@@ -1154,6 +940,7 @@ rl.on('line', (line) => {
                         content: initialCode 
                     }) 
                 });
+                if (!res.ok) throw new Error("Could not create the solution file. Check your CodePlay login.");
                 targetFile = await res.json();
                 setFiles(prev => [...prev, targetFile]);
                 
@@ -1163,7 +950,8 @@ rl.on('line', (line) => {
                     socket.emit("sync_file_created", { roomId: id, file: targetFile });
                 }
             } catch (e) {
-                console.error("Failed to create file", e);
+                setConsoleOpen(true);
+                setLogs(prev => [...prev, { type: "error", message: e.message }]);
                 return;
             }
         } 
@@ -1281,6 +1069,7 @@ rl.on('line', (line) => {
             activeUsers={activeUsers}
             isRunning={isRunning}
             handleRun={handleRun}
+            handleCancel={handleCancel}
             isSubmitting={isSubmitting}
             handleSubmit={handleSubmit}
             extensionDetected={extensionDetected}
@@ -1655,7 +1444,7 @@ rl.on('line', (line) => {
 
       {pendingGuests.length > 0 && (
           <div style={{ position: "fixed", top: "60px", right: "16px", width: "300px", zIndex: 2000 }}>
-              {pendingGuests.map((guest, i) => (
+              {pendingGuests.map((guest) => (
                   <div key={guest.socketId} style={{ padding: "16px", marginBottom: "8px", borderRadius: "14px", background: "rgba(28,28,30,0.95)", border: "1px solid rgba(124,92,252,0.25)", boxShadow: "0 8px 32px rgba(0,0,0,0.4)", backdropFilter: "blur(20px)", animation: "slideUp 0.3s ease-out" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "14px" }}>
                           <div style={{ width: "36px", height: "36px", borderRadius: "10px", background: stringToColor(guest.username), display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: "14px", fontWeight: "600" }}>

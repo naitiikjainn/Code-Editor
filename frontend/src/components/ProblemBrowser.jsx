@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Search, Trophy, Loader2, Filter, ChevronDown, CheckCircle2, User, RefreshCw, Grid, Star, ExternalLink, X, Lock, Calendar } from "lucide-react";
+import { getLeetCodeSolved } from "../utils/extension";
 import { API_URL } from "../config";
 import { fetchCodeforcesProblem, fetchCSESProblem, fetchLeetCodeProblem } from "../utils/problemFetcher";
 import { VirtualizedList, InfiniteList } from "./VirtualizedList";
@@ -67,7 +68,7 @@ const FilterInput = ({ value, onChange, placeholder, icon }) => (
     </div>
 );
 
-export default function ProblemBrowser({ onOpenProblem, activeSheet: initialSheet, provider = "codeforces", user }) {
+export default function ProblemBrowser({ onOpenProblem, provider = "codeforces", user }) {
     
     // --- STATE ---
     const [cfProblems, setCfProblems] = useState([]);
@@ -115,7 +116,6 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
                 .catch(err => console.error("Failed to fetch user status", err));
         } else if (provider === "leetcode") {
             const token = localStorage.getItem("codeplay_token");
-            const lcUsername = user?.platforms?.leetcode;
             const merged = new Set();
 
             // 1. Quick: load from our DB (submissions made through CodePlay)
@@ -127,51 +127,10 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
                   }).catch(() => {})
                 : Promise.resolve();
 
-            // 2. Full: fetch from LeetCode API via extension cookies (gets ALL solved)
-            const lcApiPromise = new Promise((resolve) => {
-                // Try getting cookies from extension
-                const handler = (event) => {
-                    if (event.data?.type === "CODEPLAY_COOKIES_RECEIVED") {
-                        window.removeEventListener("message", handler);
-                        const payload = event.data.payload;
-                        if (payload?.success && payload.cookie && payload.csrfToken) {
-                            console.log("[ProblemBrowser] Got extension cookies, fetching LeetCode solved...");
-                            const authToken = localStorage.getItem("codeplay_token");
-                            fetch(`${API_URL}/api/leettools/solved`, {
-                                method: "POST",
-                                headers: { 
-                                    "Content-Type": "application/json",
-                                    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
-                                },
-                                body: JSON.stringify({ 
-                                    cookie: payload.cookie, 
-                                    csrfToken: payload.csrfToken, 
-                                    ...(lcUsername ? { username: lcUsername } : {})
-                                })
-                            })
-                            .then(r => r.json())
-                            .then(data => {
-                                if (data.success && data.solved) {
-                                    data.solved.forEach(s => merged.add(s));
-                                    console.log(`[ProblemBrowser] LeetCode API: ${data.solved.length} solved loaded (strategy: ${data.strategy || "unknown"})`);
-                                    if (data.stats) {
-                                        console.log(`[ProblemBrowser] LeetCode stats:`, data.stats);
-                                    }
-                                }
-                                resolve();
-                            })
-                            .catch((err) => { console.warn("[ProblemBrowser] LeetCode solved fetch error:", err); resolve(); });
-                        } else {
-                            resolve(); // Extension available but no cookies
-                        }
-                    }
-                };
-                window.addEventListener("message", handler);
-                window.postMessage({ type: "CODEPLAY_FETCH_COOKIES" }, "*");
-                // Timeout — if extension doesn't respond in 10s, continue with DB only
-                // (increased from 3s because fetching ALL solved problems takes longer)
-                setTimeout(() => { window.removeEventListener("message", handler); resolve(); }, 10000);
-            });
+            // The helper returns only accepted problem slugs.
+            const lcApiPromise = getLeetCodeSolved()
+                .then(slugs => slugs.forEach(slug => merged.add(slug)))
+                .catch(() => {}); // CodePlay history still works without the helper.
 
             // Wait for both, then apply
             Promise.all([dbPromise, lcApiPromise]).then(() => {
@@ -193,7 +152,6 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
                     if (data.progress) {
                         setCsesProgress(data.progress);
                         setCsesTotalSolved(data.totalSolved || 0);
-                        setCsesTotalAttempted(data.totalAttempted || 0);
                     }
                 })
                 .catch(err => console.error("[ProblemBrowser] CSES progress fetch error:", err));
@@ -213,7 +171,7 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
     const [lcTags, setLcTags] = useState([]); // Available tags from API
     const [lcSelectedTag, setLcSelectedTag] = useState("");
     const [lcTotal, setLcTotal] = useState(0);
-    const [lcSkip, setLcSkip] = useState(0);
+    const listRequest = useRef(null);
     const [debouncedSearch, setDebouncedSearch] = useState("");
     const [dailyChallenge, setDailyChallenge] = useState(null);
 
@@ -229,7 +187,6 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
     const [expandedCategories, setExpandedCategories] = useState({}); // { "Introductory Problems": true }
     const [csesProgress, setCsesProgress] = useState({}); // { taskId: { status, attempts } }
     const [csesTotalSolved, setCsesTotalSolved] = useState(0);
-    const [csesTotalAttempted, setCsesTotalAttempted] = useState(0);
 
     const toggleCategory = (name) => {
         setExpandedCategories(prev => ({ ...prev, [name]: !prev[name] }));
@@ -261,7 +218,10 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
     }, []);
 
     // --- FETCH LEETCODE HELPERS ---
-    const fetchLeetCode = async (skip, append = false) => {
+    const fetchLeetCode = useCallback(async (skip) => {
+        listRequest.current?.abort();
+        const controller = new AbortController();
+        listRequest.current = controller;
         setCfLoading(true);
         
         try {
@@ -272,11 +232,11 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
             if (lcSelectedTag) params.append("tag", lcSelectedTag);
             if (debouncedSearch) params.append("search", debouncedSearch);
 
-            const res = await fetch(`${API_URL}/api/problems/leetcode/list?${params.toString()}`);
+            const res = await fetch(`${API_URL}/api/problems/leetcode/list?${params.toString()}`, { signal: controller.signal });
             const data = await res.json();
             
             setLcTotal(data.total || 0);
-            if (append) {
+            if (skip > 0) {
                 setCfProblems(prev => [...prev, ...(data.problems || [])]);
                 setVisibleCount(prev => prev + 100);
             } else {
@@ -284,15 +244,15 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
                 setVisibleCount(100);
             }
         } catch (error) {
-            console.error(error);
+            if (!controller.signal.aborted) console.error(error);
         } finally {
-            setCfLoading(false);
+            if (!controller.signal.aborted) setCfLoading(false);
         }
-    };
+    }, [lcDifficulty, lcSelectedTag, debouncedSearch]);
 
     // --- INITIAL FETCH & EFFECTS ---
     useEffect(() => {
-        if (provider === "codeforces" && cfProblems.length === 0) {
+        if (provider === "codeforces") {
             setCfLoading(true);
             fetch(`${API_URL}/api/problems/codeforces/list`)
                 .then(res => res.json())
@@ -302,7 +262,7 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
                 })
                 .catch(console.error)
                 .finally(() => setCfLoading(false));
-        } else if (provider === "cses" && cfProblems.length === 0) {
+        } else if (provider === "cses") {
             setCfLoading(true);
             fetch(`${API_URL}/api/problems/cses/list`)
                 .then(res => res.json())
@@ -313,13 +273,10 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
                 .catch(console.error)
                 .finally(() => setCfLoading(false));
         } else if (provider === "leetcode") {
-            // Fetch tags if not loaded
-            if (lcTags.length === 0) {
-                fetch(`${API_URL}/api/problems/leetcode/tags`)
-                    .then(res => res.json())
-                    .then(tags => setLcTags(tags || []))
-                    .catch(console.error);
-            }
+            fetch(`${API_URL}/api/problems/leetcode/tags`)
+                .then(res => res.json())
+                .then(tags => setLcTags(Array.isArray(tags) ? tags : []))
+                .catch(console.error);
             // Fetch daily challenge
             fetch(`${API_URL}/api/problems/leetcode/daily`)
                 .then(res => res.json())
@@ -328,21 +285,13 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
         }
     }, [provider]);
 
-    // LeetCode Filter Changes -> Reset
+    // Cancel stale filter/page requests so an older list cannot overwrite a new search.
     useEffect(() => {
-        if (provider === "leetcode") {
-            setLcSkip(0);
-            if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
-            fetchLeetCode(0, false);
-        }
-    }, [provider, lcDifficulty, lcSelectedTag, debouncedSearch]);
-
-    // LeetCode Load More
-    useEffect(() => {
-        if (provider === "leetcode" && lcSkip > 0) {
-            fetchLeetCode(lcSkip, true);
-        }
-    }, [lcSkip]);
+        if (provider !== "leetcode") return;
+        if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+        fetchLeetCode(0);
+        return () => listRequest.current?.abort();
+    }, [provider, fetchLeetCode]);
 
     // --- COMPUTED PROBLEMS ---
     const filteredProblems = useMemo(() => {
@@ -384,7 +333,7 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
             setVisibleCount(50);
             if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
         }
-    }, [searchQuery, minRating, maxRating, tagFilter]);
+    }, [provider, searchQuery, minRating, maxRating, tagFilter]);
 
     const visibleProblems = filteredProblems.slice(0, visibleCount);
 
@@ -398,12 +347,8 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
     // LeetCode infinite scroll — load next batch
     const loadMoreLeetCode = useCallback(() => {
         if (cfLoading || cfProblems.length >= lcTotal) return;
-        setLcSkip(prev => {
-            if (prev + 100 >= lcTotal) return prev;
-            if (prev + 100 > cfProblems.length) return prev;
-            return prev + 100;
-        });
-    }, [cfLoading, cfProblems.length, lcTotal]);
+        fetchLeetCode(cfProblems.length);
+    }, [cfLoading, cfProblems.length, lcTotal, fetchLeetCode]);
 
     // --- ACTION HANDLER ---
     const handleOpen = async (p) => {
@@ -422,6 +367,8 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
                 if (result.success) {
                     onOpenProblem({
                         ...result.data,
+                        questionId: result.data.questionId || p.questionId,
+                        titleSlug: result.data.titleSlug || p.titleSlug,
                         provider: "leetcode",
                         id: p.id,
                         title: result.data.title || p.title,
@@ -437,6 +384,7 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
                         id: p.id,
                         title: p.title,
                         titleSlug: p.titleSlug,
+                        questionId: p.questionId,
                         difficulty: p.difficulty,
                         tags: p.tags,
                         url: `https://leetcode.com/problems/${p.titleSlug}/`,
@@ -881,7 +829,6 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
 
                              // Calculate category progress
                              const catSolved = catProblems.filter(p => csesProgress[p.index]?.status === "solved").length;
-                             const catAttempted = catProblems.filter(p => csesProgress[p.index]?.status === "attempted").length;
                              const catProgressPct = catProblems.length > 0 ? (catSolved / catProblems.length) * 100 : 0;
 
                              return (
@@ -1163,7 +1110,7 @@ export default function ProblemBrowser({ onOpenProblem, activeSheet: initialShee
                                 }
                                 return null;
                             }}
-                            renderItem={(p, index) => {
+                            renderItem={(p) => {
                                 const diffColor = getDifficultyColor(p.difficulty);
                                 const isPremium = p.isPremium;
                                 const lcSolved = solvedProblems.has(p.titleSlug) || solvedNames.has(p.titleSlug);

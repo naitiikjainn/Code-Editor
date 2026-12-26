@@ -1,9 +1,10 @@
-console.log("[CodePlay Helper] Content Script Loaded on:", window.location.href);
+// Only expose the page bridge in CodePlay, never on a judge's site.
+const isEditor = ["https://cod-play.tech", "https://www.cod-play.tech", "http://localhost:5173"].includes(location.origin);
 
-// Broadcast ready signal multiple times to ensure detection
-window.postMessage({ type: "CODEPLAY_EXTENSION_READY" }, "*");
-setTimeout(() => window.postMessage({ type: "CODEPLAY_EXTENSION_READY" }, "*"), 100);
-setTimeout(() => window.postMessage({ type: "CODEPLAY_EXTENSION_READY" }, "*"), 500);
+function announceHelper() {
+    window.postMessage({ type: "CODEPLAY_EXTENSION_READY", leetcode: true }, location.origin);
+}
+if (isEditor) announceHelper();
 
 // Helper to safely send messages
 function safelySendMessage(message, responseCallback) {
@@ -29,35 +30,44 @@ function safelySendMessage(message, responseCallback) {
     }
 }
 
-window.addEventListener("message", (event) => {
-    if (event.source !== window) return;
-
-    if (event.data.type && event.data.type.startsWith("CODEPLAY_")) {
-        console.log("[CodePlay Helper] Received Message:", event.data);
+chrome.runtime.onMessage.addListener((message, sender) => {
+    if (isEditor && sender.id === chrome.runtime.id && message.type === "LEETCODE_SUBMITTED") {
+        window.postMessage({ ...message, type: "CODEPLAY_LEETCODE_SUBMITTED" }, location.origin);
     }
+});
 
-    // Handle ping - respond immediately to confirm extension is alive
+window.addEventListener("message", (event) => {
+    if (!isEditor || event.source !== window || event.origin !== location.origin || !event.data?.type) return;
+
     if (event.data.type === "CODEPLAY_PING_EXTENSION") {
-        window.postMessage({ type: "CODEPLAY_EXTENSION_READY" }, "*");
+        if (chrome.runtime?.id) announceHelper();
         return;
     }
 
-    if (event.data.type === "CODEPLAY_FETCH_COOKIES") {
-        console.log("[CodePlay Helper] Fetching Cookies...");
-        safelySendMessage({ type: "GET_LEETCODE_COOKIES" }, (response) => {
-            console.log("[CodePlay Helper] Cookie Response:", response);
-            window.postMessage({ type: "CODEPLAY_COOKIES_RECEIVED", payload: response }, "*");
-        });
+    const { type, requestId } = event.data;
+    if (type === "CODEPLAY_SUBMIT_LEETCODE" || type === "CODEPLAY_GET_LEETCODE_SOLVED") {
+        const reply = payload => window.postMessage({
+            type: "CODEPLAY_LEETCODE_RESULT", requestId, payload
+        }, location.origin);
+        if (type === "CODEPLAY_SUBMIT_LEETCODE" && !navigator.userActivation.isActive) {
+            reply({ success: false, error: "Click Submit in the editor to send your solution." });
+            return;
+        }
+        safelySendMessage({
+            type: type === "CODEPLAY_SUBMIT_LEETCODE" ? "SUBMIT_LEETCODE" : "GET_LEETCODE_SOLVED",
+            requestId,
+            payload: event.data.payload
+        }, reply);
+        return;
     }
 
     if (event.data.type === "CODEPLAY_SUBMIT_CODEFORCES") {
         const payload = event.data.payload;
         console.log("[CodePlay Helper] Submitting to Codeforces...");
         console.log("[CodePlay Helper] Code length:", payload.code?.length);
-        console.log("[CodePlay Helper] Code preview:", payload.code?.substring(0, 100));
         safelySendMessage({ type: "SUBMIT_CODEFORCES", payload: payload }, (response) => {
             console.log("[CodePlay Helper] Codeforces Result:", response);
-            window.postMessage({ type: "CODEPLAY_SUBMIT_RESULT", payload: response }, "*");
+            window.postMessage({ type: "CODEPLAY_SUBMIT_RESULT", requestId, payload: response }, location.origin);
         });
     }
 
@@ -154,7 +164,6 @@ if (window.location.hostname.includes("codeforces.com")) {
                 return true;
             }
 
-            console.log("[CodePlay] Using CSRF token:", csrfToken.substring(0, 10) + "...");
 
             // Generate fingerprints (required by Codeforces)
             const generateFingerprint = () => {

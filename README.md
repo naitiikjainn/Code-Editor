@@ -183,12 +183,13 @@ npm run dev
 
 The frontend runs on **http://localhost:5173**.
 
-### 4. Chrome Extension (Optional)
+### 4. Chrome extension for direct submissions
 
-1. Open Chrome → `chrome://extensions`
-2. Enable **Developer mode**
-3. Click **Load unpacked** → select the `chrome-extension/` folder
-4. The extension enables direct problem submission to Codeforces and LeetCode
+Load **CodePlay Helper 1.6** from `chrome-extension/` in Chrome, then refresh CodePlay. Use the same browser profile for CodePlay and the judge. See the [installation and submission guide](chrome-extension/README.md) for setup and troubleshooting.
+
+LeetCode submissions and solved-problem sync now run in the browser. Deploy the updated frontend and helper together. The editor saves completed submissions to CodePlay history with the existing public visibility setting.
+
+Run `npm test` from `frontend/` for the offline submission regression tests.
 
 ---
 
@@ -236,7 +237,7 @@ This spins up:
 | `GET /api/profile/*` | User profiles |
 | `POST /api/livekit/*` | Voice chat tokens |
 | `POST /api/cses/*` | CSES judge submissions |
-| `GET /api/leettools/*` | LeetCode tooling |
+| `POST /api/leettools/*` | Legacy LeetCode routes for older clients |
 | `GET /api/proxy/*` | CORS proxies (Codeforces, CodeChef, GitHub, LeetCode) |
 | `GET /api/health` | Health check |
 | `GET /api/metrics` | Performance metrics (admin) |

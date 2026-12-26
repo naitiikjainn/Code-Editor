@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "CodePlay Helper",
-    "version": "1.5",
+    "version": "1.6",
     "description": "Submit code to Codeforces and LeetCode directly from CodePlay Editor.",
     "permissions": [
         "cookies",
@@ -22,12 +22,18 @@
             "matches": [
                 "https://cod-play.tech/*",
                 "https://www.cod-play.tech/*",
+                "http://localhost/*",
                 "https://codeforces.com/*"
             ],
             "js": [
                 "content.js"
             ],
             "run_at": "document_idle"
+        },
+        {
+            "matches": ["https://leetcode.com/problems/*"],
+            "js": ["leetcode-tab.js"],
+            "run_at": "document_end"
         }
     ],
     "action": {

@@ -1,24 +1,6 @@
 // Background Service Worker
 
-// 0. SETUP DYNAMIC RULES FOR HEADER SPOOFING (STEALTH MODE)
-// We rewrite headers to look like a normal browser tab, bypassing "Extension" blocks.
-chrome.runtime.onInstalled.addListener(() => {
-    updateNetRules();
-});
-chrome.runtime.onStartup.addListener(() => {
-    updateNetRules();
-});
-
-function updateNetRules() {
-    if (chrome.declarativeNetRequest) {
-        chrome.declarativeNetRequest.updateDynamicRules({
-            addRules: [],
-            removeRuleIds: [1, 2] // Clean up old rules
-        });
-        console.log("Stealth Mode Disabled (Clean Slate)");
-    }
-}
-
+importScripts("leetcode.js");
 
 let creating; // A global promise to avoid concurrency issues
 async function setupOffscreenDocument(path) {
@@ -77,23 +59,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true;
     }
 
-    if (message.type === "GET_LEETCODE_COOKIES") {
-        Promise.all([
-            chrome.cookies.get({ url: "https://leetcode.com", name: "LEETCODE_SESSION" }),
-            chrome.cookies.get({ url: "https://leetcode.com", name: "csrftoken" })
-        ]).then(([sessionCookie, csrfCookie]) => {
-            if (sessionCookie && csrfCookie) {
-                sendResponse({
-                    success: true,
-                    cookie: sessionCookie.value,
-                    csrfToken: csrfCookie.value
-                });
-            } else {
-                sendResponse({ success: false, error: "Cookies not found. Please log in to LeetCode first." });
-            }
-        }).catch(err => {
-            sendResponse({ success: false, error: err.message });
-        });
+    if (message.type === "SUBMIT_LEETCODE" || message.type === "GET_LEETCODE_SOLVED") {
+        const allowed = ["https://cod-play.tech", "https://www.cod-play.tech", "http://localhost:5173"];
+        if (!sender.tab || sender.frameId !== 0 || !allowed.includes(sender.origin)) {
+            sendResponse({ success: false, error: "Open CodePlay to use this action." });
+            return;
+        }
+        const task = message.type === "SUBMIT_LEETCODE"
+            ? submitLeetCode(message.payload, sender, message.requestId)
+            : getLeetCodeSolved();
+        task.then(data => sendResponse({ success: true, ...data }))
+            .catch(error => sendResponse({ success: false, error: error.message }));
         return true;
     }
 
@@ -102,6 +78,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         // First try to find an existing Codeforces tab
         (async () => {
+            let hiddenWindow = null;
+            let tab = null;
             try {
                 // Check if user is logged in first
                 const loginCheck = await fetch("https://codeforces.com", { credentials: 'include' });
@@ -124,9 +102,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     `https://codeforces.com/problemset/submit`
                 ];
 
-                let tab = null;
                 let submitSuccess = false;
-                let hiddenWindow = null;
 
                 // Create a minimized window to keep the tab hidden
                 try {
@@ -285,6 +261,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
             } catch (err) {
                 console.error("[CodePlay] Submit Error:", err);
+                if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
                 // Ensure hidden window is closed on error
                 if (hiddenWindow) {
                     try { chrome.windows.remove(hiddenWindow.id); } catch (e) { }

@@ -1,25 +1,17 @@
-# Privacy Policy for CodePlay Helper
+# Privacy policy for CodePlay Helper 1.6
 
-**Last Updated:** January 10, 2026
+## LeetCode
 
-## 1. Data Collection
-CodePlay Helper ("the Extension") does **not** collect, store, or transmit any personal user data to external servers managed by the Extension developers, except as described below for functionality.
+The helper checks whether a LeetCode session exists in your browser. When you click **Submit**, it sends the selected problem, source code and language to LeetCode using that browser session. The helper checks the verdict on LeetCode and relays the submission ID, verdict and judge feedback to the CodePlay editor.
 
-## 2. Permissions & Usage
-The Extension requires specific permissions to function:
-- **Cookies**: Accessed only for `leetcode.com` to retrieve your session token (`LEETCODE_SESSION`) and CSRF token. These are sent **only** to the CodePlay Editor application (running locally or at `code-editor-phi-two.vercel.app`) to enable solving problems. They are never sent to third parties.
-- **Header Modification**: Used solely to bypass CORS restrictions for `cses.fi` and spoof User-Agent for `codeforces.com` to enable problem fetching.
-- **ActiveTab/Scripting**: Used to communicate with the CodePlay Editor web page.
+When you open the problem browser or A2Z sheet, the helper can request your accepted problem list from LeetCode. It returns the problem slugs to CodePlay to mark your progress. The helper does not send your LeetCode session cookie or CSRF token to the editor or the CodePlay server.
 
-## 3. Data Storage
-All data (such as cookies) is processed in your browser's memory and passed directly to your CodePlay Editor instance. The Extension itself does not persist personal data.
+## Codeforces
 
-## 4. Third-Party Services
-The Extension interacts with:
-- **Codeforces**: To fetch problems and submit solutions.
-- **LeetCode**: To sync session data.
-- **CSES**: To submit solutions.
-Your interactions with these platforms are subject to their respective privacy policies.
+The helper checks your login, retrieves problem pages and sends submissions through Codeforces. It can return your handle, problem data and submission status to the editor and show verdict notifications.
 
-## 5. Contact
-For questions, please contact the developer via the GitHub repository.
+## Storage and sharing
+
+The helper uses your existing browser sessions. It does not persist a separate copy of your LeetCode session or the solutions you submit. CodePlay has its own storage for files, progress and submission history. The editor saves signed-in users' completed submissions, including source code, as public history by default.
+
+For questions, contact the developer through the [CodePlay repository](https://github.com/naitiikjainn/Code-Editor).

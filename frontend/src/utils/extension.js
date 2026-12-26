@@ -1,32 +1,67 @@
-// Check if extension is available
-export const isExtensionReady = () => {
-    return new Promise((resolve) => {
-        const timeout = setTimeout(() => resolve(false), 2000);
-        
-        const handler = (event) => {
-            if (event.data.type === "CODEPLAY_EXTENSION_READY") {
-                clearTimeout(timeout);
-                window.removeEventListener("message", handler);
-                resolve(true);
-            }
+// Probe the current tab each time so reloads and late content scripts work.
+export function detectExtension(timeout = 2500) {
+    return new Promise(resolve => {
+        const finish = info => {
+            clearTimeout(timer);
+            window.removeEventListener("message", handler);
+            resolve(info);
         };
-        
+        const handler = event => {
+            if (event.source === window && event.origin === window.location.origin &&
+                event.data?.type === "CODEPLAY_EXTENSION_READY") finish(event.data);
+        };
+        const timer = setTimeout(() => finish(null), timeout);
         window.addEventListener("message", handler);
-        
-        // Also check if we already received the ready signal
-        if (window.__CODEPLAY_EXTENSION_READY) {
-            clearTimeout(timeout);
-            resolve(true);
-        }
+        window.postMessage({ type: "CODEPLAY_PING_EXTENSION" }, window.location.origin);
     });
-};
+}
 
-// Mark extension as ready when message received
-window.addEventListener("message", (event) => {
-    if (event.data.type === "CODEPLAY_EXTENSION_READY") {
-        window.__CODEPLAY_EXTENSION_READY = true;
+async function leetCodeRequest(type, payload, timeout, onSubmitted) {
+    const helper = await detectExtension();
+    if (!helper) throw new Error("Install or enable CodePlay Helper and refresh this page.");
+    if (!helper.leetcode) throw new Error("Update CodePlay Helper to version 1.6 or later and refresh this page.");
+
+    const requestId = crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+        const cleanup = () => {
+            clearTimeout(timer);
+            window.removeEventListener("message", handler);
+        };
+        const handler = event => {
+            if (event.source !== window || event.origin !== window.location.origin || event.data?.requestId !== requestId) return;
+            if (event.data.type === "CODEPLAY_LEETCODE_SUBMITTED") {
+                onSubmitted?.(event.data.submissionId);
+                return;
+            }
+            if (event.data.type !== "CODEPLAY_LEETCODE_RESULT") return;
+            cleanup();
+            const response = event.data.payload;
+            if (response?.success) resolve(response);
+            else reject(new Error(response?.error || "CodePlay Helper disconnected. Check your submissions on LeetCode."));
+        };
+        const timer = setTimeout(() => {
+            cleanup();
+            reject(new Error("CodePlay Helper timed out. Check LeetCode submissions before retrying."));
+        }, timeout);
+        window.addEventListener("message", handler);
+        window.postMessage({ type, requestId, payload }, window.location.origin);
+    });
+}
+
+export const submitToLeetCode = (payload, onSubmitted) =>
+    leetCodeRequest("CODEPLAY_SUBMIT_LEETCODE", payload, 120000, onSubmitted);
+
+// The problem list and A2Z sheet may mount together. Share only the
+// in-flight request, never cache solved problems across account changes.
+let solvedRequest;
+export function getLeetCodeSolved() {
+    if (!solvedRequest) {
+        solvedRequest = leetCodeRequest("CODEPLAY_GET_LEETCODE_SOLVED", null, 30000)
+            .then(response => response.solved)
+            .finally(() => { solvedRequest = null; });
     }
-});
+    return solvedRequest;
+}
 
 // Submit to Codeforces via extension
 export const submitToCodeforces = (contestId, problemIndex, code, languageId) => {
@@ -84,7 +119,7 @@ export const checkCodeforcesLogin = () => {
 export const getCodeforcesHandle = () => {
     return new Promise((resolve, reject) => {
         const handler = (event) => {
-            if (event.data.type === "CODEPLAY_CF_HANDLE_RESULT") {
+            if (event.source === window && event.origin === window.location.origin && event.data?.type === "CODEPLAY_CF_HANDLE_RESULT") {
                 window.removeEventListener("message", handler);
                 clearTimeout(timeoutId);
                 
@@ -125,6 +160,7 @@ export const fetchViaExtension = (url) => {
                 // Now we are safely using window events.
 
                 window.removeEventListener("message", handler);
+                clearTimeout(timeoutId);
 
                 if (event.data.payload && event.data.payload.success) {
                     resolve(event.data.payload.html);

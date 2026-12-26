@@ -10,6 +10,7 @@
  * 3. Cache successful extension results back to server
  */
 
+import { detectExtension } from "./extension";
 import { API_URL } from "../config";
 import { parseCodeforcesProblem, parseEditorial } from "./codeforces";
 
@@ -18,57 +19,6 @@ const RETRY_CONFIG = {
     maxRetries: 2,
     retryDelay: 1000,
     extensionTimeout: 20000  // Increased from 10s to 20s
-};
-
-// Check if extension is available
-let extensionReady = false;
-
-window.addEventListener("message", (event) => {
-    if (event.source !== window) return;
-    if (event.data.type === "CODEPLAY_EXTENSION_READY") {
-        extensionReady = true;
-        console.log("[ProblemFetcher] Extension detected");
-    }
-});
-
-// Ping extension on load
-setTimeout(() => {
-    window.postMessage({ type: "CODEPLAY_PING_EXTENSION" }, "*");
-}, 500);
-
-// Helper: Wait for extension
-const waitForExtension = (timeout = 5000) => {  // Increased from 2s to 5s
-    return new Promise((resolve) => {
-        if (extensionReady) {
-            resolve(true);
-            return;
-        }
-
-        // Also listen for any extension response as proof of life
-        const handler = (event) => {
-            if (event.source !== window) return;
-            if (event.data.type?.startsWith("CODEPLAY_")) {
-                extensionReady = true;
-                window.removeEventListener("message", handler);
-                resolve(true);
-            }
-        };
-        window.addEventListener("message", handler);
-
-        const start = Date.now();
-        const check = () => {
-            if (extensionReady) {
-                window.removeEventListener("message", handler);
-                resolve(true);
-            } else if (Date.now() - start > timeout) {
-                window.removeEventListener("message", handler);
-                resolve(false);
-            } else {
-                setTimeout(check, 100);
-            }
-        };
-        check();
-    });
 };
 
 // Helper: Fetch via extension
@@ -165,8 +115,9 @@ export const fetchCodeforcesProblem = async (contestId, index, options = {}) => 
     }
 
     // Strategy 2: Try Extension Fallback
+    let hasExtension;
     if (!options.skipExtension) {
-        const hasExtension = await waitForExtension();
+        hasExtension = await detectExtension();
 
         if (hasExtension) {
             try {
@@ -222,7 +173,7 @@ export const fetchCodeforcesProblem = async (contestId, index, options = {}) => 
     };
 
     // Check if extension was available
-    const extensionMissing = !extensionReady;
+    const extensionMissing = !hasExtension;
 
     return {
         success: false,
@@ -400,7 +351,7 @@ export const fetchCodeforcesEditorial = async (tutorialUrl, problemData) => {
     }
 
     // Fallback: Try extension
-    const hasExtension = await waitForExtension();
+    const hasExtension = await detectExtension();
 
     if (hasExtension) {
         try {
@@ -469,7 +420,7 @@ export const fetchLeetCodeProblem = async (titleSlug) => {
                 });
 
                 return cases.filter(c => c.input || c.expectedOutput);
-            } catch (e) {
+            } catch {
                 return [];
             }
         };
