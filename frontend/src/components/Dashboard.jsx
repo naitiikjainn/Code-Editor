@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { useHelperStatus } from "../hooks/useHelperStatus";
+import { HELPER_GUIDE } from "../utils/extension";
 import { API_URL } from "../config";
 import AuthModal from "./AuthModal";
 import { 
   Code2, Sparkles, Users, Zap, Terminal, ArrowRight,
   Cpu, PenTool, Trophy, Send, MousePointer2, User,
-  Download, ExternalLink, Chrome, Puzzle
+  Download, ExternalLink, Puzzle
 } from "lucide-react";
 import "./Dashboard.css";
 
@@ -179,13 +181,23 @@ const HeroSection = ({ handleCreateRoom, roomId, setRoomId, handleJoin }) => {
 // --- EXTENSION CTA BANNER ---
 const EXTENSION_URL = "https://chromewebstore.google.com/detail/codeplay-helper/ldkpphfppokocibnlbdbkiohgocfgelb";
 
-const ExtensionBanner = () => (
+const helperMessages = {
+  checking: ["Checking CodePlay Helper…", "Checking for direct submission support in this tab."],
+  ready: ["CodePlay Helper connected", "Direct LeetCode submissions are supported in this tab. Sign in to LeetCode in the same browser profile."],
+  legacy: ["Older CodePlay Helper detected", "For direct LeetCode submissions, update to 1.6 or later. You can also copy your solution and finish on LeetCode."],
+  missing: ["CodePlay Helper didn’t answer", "If it’s installed, check site access and reload this tab. Direct LeetCode submissions require version 1.6 or later."]
+};
+
+const ExtensionBanner = () => {
+  const [status] = useHelperStatus();
+  const [title, description] = helperMessages[status];
+  return (
   <section className="extension-banner">
     <div className="extension-banner-glow" />
     <div className="extension-banner-inner">
       <div className="extension-badge">
         <Zap size={12} />
-        <span>Required for Submissions</span>
+        <span>Direct submissions</span>
       </div>
 
       <div className="extension-content">
@@ -210,21 +222,18 @@ const ExtensionBanner = () => (
         </div>
 
         <div className="extension-text">
-          <h3>Install CodePlay Helper Extension</h3>
-          <p>
-            Submit code directly to <strong>Codeforces</strong> and <strong>LeetCode</strong> from the editor.
-            The browser extension is required to enable direct submissions.
-          </p>
+          <h3 role="status">{title}</h3>
+          <p>{description}</p>
         </div>
 
         <a
-          href={EXTENSION_URL}
+          href={HELPER_GUIDE}
           target="_blank"
           rel="noopener noreferrer"
           className="extension-cta-btn"
         >
-          <Download size={16} />
-          <span>Add to Chrome</span>
+          <Puzzle size={16} />
+          <span>Helper setup</span>
           <ExternalLink size={12} className="ext-link-icon" />
         </a>
       </div>
@@ -232,7 +241,7 @@ const ExtensionBanner = () => (
       <div className="extension-steps">
         <div className="ext-step">
           <div className="ext-step-num">1</div>
-          <span>Install the extension</span>
+          <span>{status === "ready" ? "Helper connected" : "Check the extension"}</span>
         </div>
         <div className="ext-step-arrow">→</div>
         <div className="ext-step">
@@ -247,7 +256,8 @@ const ExtensionBanner = () => (
       </div>
     </div>
   </section>
-);
+  );
+};
 
 // --- FEATURES GRID ---
 const features = [

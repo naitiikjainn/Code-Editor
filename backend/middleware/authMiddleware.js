@@ -31,6 +31,9 @@ export default function authMiddleware(req, res, next) {
         // So req.user = decoded is correct.
         next();
     } catch (err) {
-        res.status(401).json({ error: "Token is not valid" });
+        if (err.name === "TokenExpiredError") {
+            return res.status(401).json({ error: "Token expired", code: "TOKEN_EXPIRED" });
+        }
+        return res.status(401).json({ error: "Token is not valid" });
     }
 }

@@ -98,7 +98,7 @@ export function WorkspaceHeader({
                 )}
                     {rightPanel?.data && (
                         <div style={{ position: "relative", display: "flex", alignItems: "center", gap: "4px" }}>
-                            <button onClick={handleSubmit} disabled={isSubmitting} className="btn-primary" title={extensionDetected === false ? "⚠️ Extension not detected — Install CodePlay Helper to submit" : "Submit code"} style={{ padding: "6px 16px", fontSize: "13px", display: "flex", alignItems: "center", gap: "6px", background: "linear-gradient(135deg, #16a34a, #15803d)" }}>
+                            <button onClick={handleSubmit} disabled={isSubmitting} className="btn-primary" title={extensionDetected === false ? "Check CodePlay Helper site access" : "Submit code"} style={{ padding: "6px 16px", fontSize: "13px", display: "flex", alignItems: "center", gap: "6px", background: "linear-gradient(135deg, #16a34a, #15803d)" }}>
                                  {isSubmitting ? "..." : <><Zap size={14} fill="white" /> Submit</>}
                             </button>
                             {extensionDetected === false && (
@@ -232,7 +232,7 @@ export function WorkspaceHeader({
               }}>
                 <Puzzle size={15} style={{ color: "#fb923c", flexShrink: 0 }} />
                 <span style={{ color: "var(--text-muted)" }}>
-                  <strong style={{ color: "#fb923c" }}>CodePlay Helper Extension</strong> is required to submit code to Codeforces &amp; LeetCode.
+                  <strong style={{ color: "#fb923c" }}>CodePlay Helper</strong> didn’t answer. If installed, allow access to this site and reload. Direct LeetCode submissions need version 1.6+.
                 </span>
                 <a
                   href={EXTENSION_URL}
@@ -261,7 +261,7 @@ export function WorkspaceHeader({
                   <ExternalLink size={10} style={{ opacity: 0.7 }} />
                 </a>
                 <button
-                  onClick={() => { setExtensionBannerDismissed(true); try { sessionStorage.setItem("ext_banner_dismissed", "1"); } catch {} }}
+                  onClick={() => { setExtensionBannerDismissed(true); try { sessionStorage.setItem("ext_banner_dismissed", "1"); } catch { /* Storage may be disabled. */ } }}
                   style={{
                     background: "none",
                     border: "none",

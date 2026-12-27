@@ -1,19 +1,5 @@
-import { createContext, useState, useEffect, useContext, useCallback, useRef } from "react";
-
-// Default context value to prevent crashes during HMR
-const defaultContextValue = {
-  user: null,
-  loading: true,
-  login: () => {},
-  logout: () => {},
-  fetchWithAuth: () => Promise.resolve(new Response()),
-  handleOAuthCallback: () => {},
-  refreshAccessToken: () => Promise.resolve(null),
-  needsUsername: false,
-  setUsername: () => Promise.resolve()
-};
-
-const AuthContext = createContext(defaultContextValue);
+import { useState, useEffect, useCallback, useRef } from "react";
+import { AuthContext } from "./AuthContext";
 
 // API base URL
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
@@ -54,7 +40,7 @@ export const AuthProvider = ({ children }) => {
           },
           body: JSON.stringify({ refreshToken })
         });
-      } catch (e) {
+      } catch {
         // Ignore errors during logout
       }
     }
@@ -144,9 +130,7 @@ export const AuthProvider = ({ children }) => {
       if (storedUser && token) {
         // Verify token is still valid
         try {
-          const response = await fetch(`${API_URL}/api/auth/me`, {
-            headers: { "Authorization": `Bearer ${token}` }
-          });
+          const response = await fetchWithAuth(`${API_URL}/api/auth/me`);
           
           if (response.ok) {
             const userData = await response.json();
@@ -172,7 +156,7 @@ export const AuthProvider = ({ children }) => {
     };
     
     initAuth();
-  }, [isUsernameValid, logout]);
+  }, [isUsernameValid, logout, fetchWithAuth]);
 
   // Periodic token expiry check (every 5 minutes) - auto logout when expired
   useEffect(() => {
@@ -186,9 +170,7 @@ export const AuthProvider = ({ children }) => {
       }
 
       try {
-        const response = await fetch(`${API_URL}/api/auth/me`, {
-          headers: { "Authorization": `Bearer ${token}` }
-        });
+        const response = await fetchWithAuth(`${API_URL}/api/auth/me`);
 
         if (response.status === 401) {
           // Token expired - auto logout without page refresh
@@ -210,7 +192,7 @@ export const AuthProvider = ({ children }) => {
     checkTokenExpiry();
 
     return () => clearInterval(intervalId);
-  }, [user, logout]);
+  }, [user, logout, fetchWithAuth]);
 
   // Login Function
   const login = useCallback((userData, token, refreshToken = null) => {
@@ -276,10 +258,4 @@ export const AuthProvider = ({ children }) => {
       {children}
     </AuthContext.Provider>
   );
-};
-
-export const useAuth = () => {
-  const context = useContext(AuthContext);
-  // Context will always have the default value at minimum
-  return context;
 };

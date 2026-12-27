@@ -9,6 +9,10 @@ Use the helper with the matching CodePlay frontend to submit solutions to LeetCo
 3. Choose **Load unpacked** and select the directory containing `manifest.json`. If you already loaded this directory, click **Reload** on the extension card.
 4. Confirm the helper shows version **1.6** and refresh CodePlay and any open judge tabs. Supported editor origins are `https://cod-play.tech`, `https://www.cod-play.tech` and `http://localhost:5173`.
 
+The CodePlay homepage shows **CodePlay Helper connected** when this tab can reach the updated helper. If you see **Older CodePlay Helper detected**, check which version Chrome has enabled. If there is no reply, check the helper's site access for the current domain and reload the tab.
+
+If the helper cannot submit directly, the terminal offers **Copy solution** and a link to the problem. Paste into the matching language editor on LeetCode and submit there. The manual option does not sync a verdict to CodePlay history.
+
 ## Submit a solution
 
 1. Sign in to CodePlay and LeetCode in the same Chrome profile.

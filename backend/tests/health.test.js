@@ -1,14 +1,22 @@
+import { jest } from "@jest/globals";
 import request from "supertest";
-import { app } from "../index.js";
 
-// Mock database connection if necessary, or ensure test DB is used
-// For simple health check, it might not be strictly needed if connectDB handles errors gracefully
-// However, since index.js calls connectDB(), we might want to mock it or allow it.
+// Test the actual Express wiring without starting databases, workers or jobs.
+process.env.MONGO_URI = "mongodb://localhost/codeplay_test";
+process.env.JWT_SECRET = "test-only-signing-key";
+jest.unstable_mockModule("../db.js", () => ({ default: jest.fn() }));
+jest.unstable_mockModule("../config/redis.js", () => ({ default: { status: "end" } }));
+jest.unstable_mockModule("../workers/csesJudgeWorker.js", () => ({
+  initCSESJudgeWorker: jest.fn(), setIO: jest.fn()
+}));
+const intervals = jest.spyOn(globalThis, "setInterval").mockImplementation(() => ({ unref() {} }));
+const { app } = await import("../index.js");
+intervals.mockRestore();
 
-describe("GET /", () => {
-  it("should return 200 and the welcome message", async () => {
-    const res = await request(app).get("/");
-    expect(res.statusCode).toBe(200);
-    expect(res.text).toBe("API & Collaboration Server is running...");
-  });
+test("the collaboration server responds", async () => {
+  await request(app).get("/").expect(200, "API & Collaboration Server is running...");
+});
+
+test("the live submission endpoint requires CodePlay authentication", async () => {
+  await request(app).post("/api/leettools/submit").send({}).expect(401);
 });

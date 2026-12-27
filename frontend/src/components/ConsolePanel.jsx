@@ -1,5 +1,34 @@
 import React, { useRef, useEffect, useState } from "react";
+import { HELPER_GUIDE } from "../utils/extension";
 import { X, Ban, Terminal } from "lucide-react";
+
+function LeetCodeFallback({ solution }) {
+  const [status, setStatus] = useState("");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(solution.code);
+      setStatus("Copied. Paste into the LeetCode editor and click Submit there.");
+    } catch {
+      setStatus("Clipboard access is blocked. Copy your solution from the editor.");
+    }
+  };
+
+  return (
+    <div style={{ marginTop: 6, color: "#d4d4d4" }}>
+      No code was sent. You can finish on LeetCode using {solution.lang}.
+      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", margin: "6px 0" }}>
+        <button type="button" className="btn-secondary" onClick={copy}>Copy solution</button>
+        <a href={`https://leetcode.com/problems/${solution.slug}/`} target="_blank" rel="noopener noreferrer" style={{ color: "#74c0fc" }}>
+          Open {solution.slug} on LeetCode
+        </a>
+        <a href={HELPER_GUIDE} target="_blank" rel="noopener noreferrer" style={{ color: "#74c0fc" }}>
+          Helper setup
+        </a>
+      </div>
+      <span role="status">{status}</span>
+    </div>
+  );
+}
 
 export default function ConsolePanel({ 
     logs, isOpen, onClose, onClear, input, setInput, height
@@ -60,6 +89,7 @@ export default function ConsolePanel({
                       {typeof log === "string"
                         ? log
                         : (typeof log.message === 'object' ? JSON.stringify(log.message) : String(log.message || ""))}
+                      {log.leetCodeFallback && <LeetCodeFallback solution={log.leetCodeFallback} />}
                   </div>
                 </div>
                 )

@@ -13,7 +13,8 @@ import TestPanel from "./TestPanel";
 import { generateCppRunner } from "../utils/cppRunner"; 
 import { generateJavaRunner } from "../utils/javaRunner"; 
 import { generatePythonRunner } from "../utils/pythonRunner"; 
-import { detectExtension, getCodeforcesHandle, submitToLeetCode } from "../utils/extension";
+import { useHelperStatus } from "../hooks/useHelperStatus";
+import { getCodeforcesHandle, submitToLeetCode, HelperUnavailableError } from "../utils/extension";
 import { prepareLeetCodeSubmission, formatLeetCodeVerdict, leetCodeSnippet } from "../utils/leetcode";
 import { executeCode } from "../utils/execution"; 
 import ProblemBrowser from "./ProblemBrowser"; 
@@ -146,18 +147,11 @@ export default function Workspace() {
 
   // EXTENSION DETECTION
   const EXTENSION_URL = "https://chromewebstore.google.com/detail/codeplay-helper/ldkpphfppokocibnlbdbkiohgocfgelb";
-  const [extensionDetected, setExtensionDetected] = useState(null); // null = checking, true/false
+  const [helperStatus, setHelperStatus] = useHelperStatus();
+  const extensionDetected = helperStatus === "checking" ? null : helperStatus !== "missing";
   const [extensionBannerDismissed, setExtensionBannerDismissed] = useState(() => {
     try { return sessionStorage.getItem("ext_banner_dismissed") === "1"; } catch { return false; }
   });
-
-  useEffect(() => {
-    let active = true;
-    detectExtension().then(helper => {
-      if (active) setExtensionDetected(Boolean(helper));
-    });
-    return () => { active = false; };
-  }, []);
 
   // Persist Right Panel
   useEffect(() => {
@@ -737,17 +731,19 @@ export default function Workspace() {
 
     // Snapshot the file and problem together. They may change while the judge runs.
     setConsoleOpen(true);
+    let payload;
     try {
         const problem = rightPanel.data;
         if (viewMode === "problem_full" && problem.provider === "leetcode") {
             throw new Error("Open your solution in the editor before submitting. Use Code Now to select a language.");
         }
         const language = activeFile?.language;
-        const payload = prepareLeetCodeSubmission(problem, language, activeCode);
-        setLogs(prev => [...prev, { type: "info", message: `Submitting ${payload.slug} to LeetCode...` }]);
+        payload = prepareLeetCodeSubmission(problem, language, activeCode);
+        setLogs(prev => [...prev, { type: "info", message: `Connecting to CodePlay Helper for ${payload.slug}...` }]);
         const { result } = await submitToLeetCode(payload, submissionId => {
             setLogs(prev => [...prev, { type: "info", message: `LeetCode received submission #${submissionId}. Judging...` }]);
         });
+        setHelperStatus("ready");
         const verdict = formatLeetCodeVerdict(result);
         setLogs(prev => [...prev, verdict]);
 
@@ -772,7 +768,12 @@ export default function Workspace() {
             });
         }
     } catch (err) {
-        setLogs(prev => [...prev, { type: "error", message: err.message }]);
+        if (err instanceof HelperUnavailableError) {
+            setHelperStatus(err.installed ? "legacy" : "missing");
+            setLogs(prev => [...prev, { type: "error", message: err.message, leetCodeFallback: payload }]);
+        } else {
+            setLogs(prev => [...prev, { type: "error", message: err.message }]);
+        }
     } finally {
         setIsSubmitting(false);
         submissionInProgressRef.current = false;
@@ -1329,7 +1330,7 @@ rl.on('line', (line) => {
                                                 onClick={handleSubmit}
                                                 disabled={isSubmitting}
                                                 className="btn-primary"
-                                                title={extensionDetected === false ? "⚠️ Extension required — Install CodePlay Helper first" : "Submit to LeetCode"}
+                                                title={extensionDetected === false ? "Check CodePlay Helper or submit on LeetCode" : "Submit to LeetCode"}
                                                 style={{ padding: "4px 12px", fontSize: "11px", height: "24px", display: "flex", alignItems: "center", gap: "4px" }}
                                             >
                                                 {isSubmitting ? "Submitting..." : "Submit to LeetCode"}

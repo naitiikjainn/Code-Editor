@@ -5,7 +5,8 @@ import ProfilePage from "./components/ProfilePage";
 import UserProfilePage from "./components/UserProfilePage";
 import ResetPasswordPage from "./components/ResetPasswordPage";
 import OAuthCallback from "./components/OAuthCallback";
-import { AuthProvider, useAuth } from "./context/AuthContext";
+import { AuthProvider } from "./context/AuthProvider";
+import { useAuth } from "./context/AuthContext";
 import UsernamePrompt from "./components/UsernamePrompt";
 
 const AppShell = () => {

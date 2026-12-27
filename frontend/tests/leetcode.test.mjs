@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { formatLeetCodeVerdict, leetCodeSnippet, prepareLeetCodeSubmission } from "../src/utils/leetcode.js";
-import { detectExtension, submitToLeetCode } from "../src/utils/extension.js";
+import { detectExtension, submitToLeetCode, HelperUnavailableError } from "../src/utils/extension.js";
 
 const script = name => readFileSync(new URL("../../chrome-extension/" + name, import.meta.url), "utf8");
 const problem = { provider: "leetcode", titleSlug: "maximum-number-of-balloons", id: "1189", questionId: "1297" };
@@ -51,12 +51,60 @@ test("a stale helper or a stale response cannot trigger a new submission", async
         }
     };
     t.after(() => { delete globalThis.window; });
-    await assert.rejects(submitToLeetCode(solution), /Update CodePlay Helper/);
+    await assert.rejects(submitToLeetCode(solution), err => err instanceof HelperUnavailableError && err.installed);
     installed = true;
     assert.equal((await submitToLeetCode(solution)).result, accepted);
     assert.equal(requests, 1);
     window.postMessage = () => {};
     assert.equal(await detectExtension(1), null);
+    assert.equal(listeners.size, 0);
+});
+
+test("late helper injection wins over an old reply, without sending two solutions", async t => {
+    const origin = "https://www.cod-play.tech";
+    const listeners = new Set();
+    let probes = 0, posts = 0;
+    const emit = (data, source = window, from = origin) =>
+        listeners.forEach(fn => fn({ data, source, origin: from }));
+    globalThis.window = {
+        location: { origin },
+        addEventListener: (_, fn) => listeners.add(fn),
+        removeEventListener: (_, fn) => listeners.delete(fn),
+        postMessage: ({ type, requestId }, destination) => {
+            assert.equal(destination, origin);
+            if (type === "CODEPLAY_PING_EXTENSION") {
+                const ready = { type: "CODEPLAY_EXTENSION_READY", leetcode: true };
+                emit(ready, {}, origin);
+                emit(ready, window, "https://example.com");
+                if (++probes === 2) {
+                    emit({ type: "CODEPLAY_EXTENSION_READY" });
+                    emit(ready);
+                }
+                return;
+            }
+            assert.equal(type, "CODEPLAY_SUBMIT_LEETCODE");
+            posts++;
+            emit({ type: "CODEPLAY_LEETCODE_RESULT", requestId, payload: { success: true, result: accepted } });
+        }
+    };
+    t.after(() => { delete globalThis.window; });
+    assert.equal((await submitToLeetCode(solution)).result, accepted);
+    assert.equal(probes, 2);
+    assert.equal(posts, 1);
+    assert.equal(listeners.size, 0);
+});
+
+test("an unreachable helper offers manual submission without requesting cookies or sending code", async t => {
+    const listeners = new Set();
+    globalThis.window = {
+        location: { origin: "https://cod-play.tech", hostname: "cod-play.tech" },
+        addEventListener: (_, fn) => listeners.add(fn),
+        removeEventListener: (_, fn) => listeners.delete(fn),
+        postMessage: message => assert.deepEqual(message, { type: "CODEPLAY_PING_EXTENSION" })
+    };
+    t.after(() => { delete globalThis.window; });
+    await assert.rejects(submitToLeetCode(solution), err =>
+        err instanceof HelperUnavailableError && !err.installed && err.message.includes("cod-play.tech"));
     assert.equal(listeners.size, 0);
 });
 

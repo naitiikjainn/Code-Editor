@@ -189,7 +189,9 @@ Load **CodePlay Helper 1.6** from `chrome-extension/` in Chrome, then refresh Co
 
 LeetCode submissions and solved-problem sync now run in the browser. Deploy the updated frontend and helper together. The editor saves completed submissions to CodePlay history with the existing public visibility setting.
 
-Run `npm test` from `frontend/` for the offline submission regression tests.
+Check the CodePlay homepage for **CodePlay Helper connected** before starting a room. If the installed helper is older or unavailable, the editor lets you copy the solution and open the matching problem for manual submission. This fallback does not request LeetCode credentials or save a verdict.
+
+Run `npm test` from `frontend/` and `npm test -- --runInBand` from `backend/` for the offline regression tests. The authenticated compatibility endpoint for older editors checks the verdict for up to a minute. A pending response (HTTP 202) includes the submission ID. Check that submission on LeetCode before retrying.
 
 ---
 

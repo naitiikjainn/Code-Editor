@@ -1,25 +1,47 @@
-// Probe the current tab each time so reloads and late content scripts work.
+export const HELPER_GUIDE = "https://github.com/naitiikjainn/Code-Editor/tree/main/chrome-extension";
+
+// A tab may be restored before Chrome injects the content script. Retry only
+// the capability probe, never the request that can actually submit code.
 export function detectExtension(timeout = 2500) {
     return new Promise(resolve => {
+        let legacy, grace;
         const finish = info => {
             clearTimeout(timer);
+            clearTimeout(grace);
+            clearInterval(retry);
             window.removeEventListener("message", handler);
             resolve(info);
         };
         const handler = event => {
-            if (event.source === window && event.origin === window.location.origin &&
-                event.data?.type === "CODEPLAY_EXTENSION_READY") finish(event.data);
+            if (event.source !== window || event.origin !== window.location.origin ||
+                event.data?.type !== "CODEPLAY_EXTENSION_READY") return;
+            // An older store copy may answer before a newer local installation.
+            if (event.data.leetcode === true) finish(event.data);
+            else if (!legacy) {
+                legacy = event.data;
+                grace = setTimeout(() => finish(legacy), 200);
+            }
         };
-        const timer = setTimeout(() => finish(null), timeout);
+        const ping = () => window.postMessage({ type: "CODEPLAY_PING_EXTENSION" }, window.location.origin);
+        const timer = setTimeout(() => finish(legacy || null), timeout);
+        const retry = setInterval(ping, 400);
         window.addEventListener("message", handler);
-        window.postMessage({ type: "CODEPLAY_PING_EXTENSION" }, window.location.origin);
+        ping();
     });
+}
+
+export class HelperUnavailableError extends Error {
+    constructor(installed) {
+        super(installed
+            ? "An older CodePlay Helper answered. Direct LeetCode submissions require version 1.6 or later."
+            : "CodePlay Helper didn’t answer in this tab. Check its site access for " + window.location.hostname + " and reload the tab.");
+        this.installed = installed;
+    }
 }
 
 async function leetCodeRequest(type, payload, timeout, onSubmitted) {
     const helper = await detectExtension();
-    if (!helper) throw new Error("Install or enable CodePlay Helper and refresh this page.");
-    if (!helper.leetcode) throw new Error("Update CodePlay Helper to version 1.6 or later and refresh this page.");
+    if (!helper?.leetcode) throw new HelperUnavailableError(Boolean(helper));
 
     const requestId = crypto.randomUUID();
     return new Promise((resolve, reject) => {
