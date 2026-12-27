@@ -4,6 +4,26 @@ import path from "path";
 import os from "os";
 import crypto from "crypto";
 
+// A failed container or a missing result must never count as a successful run.
+export function readJudgeOutput(outputDir, containerError) {
+    const read = name => {
+        try {
+            const file = path.join(outputDir, name);
+            if (fs.lstatSync(file).isFile()) return fs.readFileSync(file, "utf8");
+        } catch {
+            // Compilation failures can omit stdout and startup failures omit all files.
+        }
+        return "";
+    };
+    const status = read("exitcode.txt").trim();
+    const stdout = read("stdout.txt");
+    const stderr = read("stderr.txt");
+    if (containerError || !["OK", "CE", "TLE", "MLE", "RE"].includes(status)) {
+        return { verdict: "RE", exitCode: "RE", stdout, stderr: stderr || "The judge did not produce a valid result." };
+    }
+    return { verdict: status, exitCode: status, stdout, stderr };
+}
+
 // Language configuration
 const LANG_CONFIG = {
     cpp: { ext: "cpp", image: "cses-judge-cpp" },
@@ -119,7 +139,7 @@ export async function execute({ code, language, input, timeLimit = 2, memoryLimi
             const proc = execFile("docker", args, {
                 timeout: dockerTimeout * 1000,
                 maxBuffer: 10 * 1024 * 1024, // 10MB buffer
-            }, (err, stdout, stderr) => {
+            }, (err) => {
                 const elapsed = Date.now() - startTime;
 
                 if (err && err.killed) {
@@ -128,30 +148,7 @@ export async function execute({ code, language, input, timeLimit = 2, memoryLimi
                     return;
                 }
 
-                // Read output files
-                let userStdout = "", userStderr = "", exitCode = "OK";
-                try {
-                    userStdout = fs.readFileSync(path.join(outputDir, "stdout.txt"), "utf-8");
-                } catch { }
-                try {
-                    userStderr = fs.readFileSync(path.join(outputDir, "stderr.txt"), "utf-8");
-                } catch { }
-                try {
-                    exitCode = fs.readFileSync(path.join(outputDir, "exitcode.txt"), "utf-8").trim();
-                } catch { }
-
-                // Map exit code to verdict
-                let verdict;
-                switch (exitCode) {
-                    case "OK": verdict = "OK"; break;
-                    case "TLE": verdict = "TLE"; break;
-                    case "MLE": verdict = "MLE"; break;
-                    case "CE": verdict = "CE"; break;
-                    case "RE": verdict = "RE"; break;
-                    default: verdict = err ? "RE" : "OK";
-                }
-
-                resolve({ verdict, stdout: userStdout, stderr: userStderr, time: elapsed, exitCode });
+                resolve({ ...readJudgeOutput(outputDir, err), time: elapsed });
             });
         });
 
@@ -415,7 +412,7 @@ async function executeBatchWithDocker({ lang, config, tmpDir, inputs, timeLimit,
 
         // Ensure clean output directory for each test
         const outputDir = path.join(tmpDir, "output");
-        try { fs.rmSync(outputDir, { recursive: true, force: true }); } catch {}
+        fs.rmSync(outputDir, { recursive: true, force: true });
         fs.mkdirSync(outputDir, { recursive: true });
 
         const dockerTimeout = Math.ceil(timeLimit * 2 + 10);
@@ -449,22 +446,7 @@ async function executeBatchWithDocker({ lang, config, tmpDir, inputs, timeLimit,
                     return;
                 }
 
-                let userStdout = "", userStderr = "", exitCode = "OK";
-                try { userStdout = fs.readFileSync(path.join(outputDir, "stdout.txt"), "utf-8"); } catch {}
-                try { userStderr = fs.readFileSync(path.join(outputDir, "stderr.txt"), "utf-8"); } catch {}
-                try { exitCode = fs.readFileSync(path.join(outputDir, "exitcode.txt"), "utf-8").trim(); } catch {}
-
-                let verdict;
-                switch (exitCode) {
-                    case "OK": verdict = "OK"; break;
-                    case "TLE": verdict = "TLE"; break;
-                    case "MLE": verdict = "MLE"; break;
-                    case "CE": verdict = "CE"; break;
-                    case "RE": verdict = "RE"; break;
-                    default: verdict = err ? "RE" : "OK";
-                }
-
-                resolve({ verdict, stdout: userStdout, stderr: userStderr, time: elapsed, exitCode, testNumber: inp.testNumber });
+                resolve({ ...readJudgeOutput(outputDir, err), time: elapsed, testNumber: inp.testNumber });
             });
         });
 

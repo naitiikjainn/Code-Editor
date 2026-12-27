@@ -125,7 +125,7 @@ const RecordingPreview = memo(function RecordingPreview({ blob, isOpen, onClose,
     if (!videoRef.current) return;
     const dur = videoRef.current.duration;
     if (isFinite(dur) && dur > 0) { setVideoDuration(dur); setIsLoaded(true); return; }
-    if (!durationFixRef.current) { durationFixRef.current = true; try { videoRef.current.currentTime = 1e101; } catch {} }
+    if (!durationFixRef.current) { durationFixRef.current = true; try { videoRef.current.currentTime = 1e101; } catch { durationFixRef.current = false; } }
   };
 
   const handleSeeked = () => {
@@ -175,7 +175,7 @@ const RecordingPreview = memo(function RecordingPreview({ blob, isOpen, onClose,
   if (isRecording || !isOpen || !blob) return null;
 
   const mb = (blob.size / (1024 * 1024)).toFixed(2);
-  const eff = (isFinite(videoDuration) && videoDuration > 0) ? videoDuration : (videoRef.current && isFinite(videoRef.current.duration) ? videoRef.current.duration : 0);
+  const eff = (isFinite(videoDuration) && videoDuration > 0) ? videoDuration : 0;
   const pct = (isFinite(eff) && eff > 0 && isFinite(currentTime)) ? Math.min(100, Math.max(0, (currentTime / eff) * 100)) : 0;
 
   return (

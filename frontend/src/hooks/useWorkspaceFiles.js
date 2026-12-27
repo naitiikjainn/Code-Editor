@@ -38,11 +38,10 @@ export function useWorkspaceFiles({ id, user, socket, accessStatus, isHost, host
             const res = await fetch(url, { headers: { "Authorization": `Bearer ${token}` } });
             const data = await res.json();
 
-            if (Array.isArray(data)) {
-                setFiles(data);
-            } else {
-                setFiles([]);
+            if (!res.ok || !Array.isArray(data)) {
+                throw new Error("Unable to load workspace files (" + res.status + ").");
             }
+            setFiles(data);
 
             // Restore active file
             if (!activeFile) {
@@ -53,7 +52,7 @@ export function useWorkspaceFiles({ id, user, socket, accessStatus, isHost, host
                     try {
                         const pf = JSON.parse(savedPreview);
                         setActiveFile(pf);
-                    } catch (e) { }
+                    } catch { localStorage.removeItem("activePreviewFile"); }
                 } else if (lastId) {
                     const found = data.find(f => f._id === lastId);
                     if (found) {

@@ -2,7 +2,6 @@ import express from "express";
 import Problem from "../models/Problem.js"; // Import Problem Model
 import redis from "../config/redis.js"; // Import Redis Wrapper
 import scraperService from "../utils/scraperService.js";
-import puppeteer from "puppeteer";
 
 const router = express.Router();
 
@@ -851,6 +850,7 @@ router.get("/codeforces/editorial/:contestId", async (req, res) => {
 
                 console.log(`[Editorial] Searching Codeforces: ${searchUrl}`);
 
+                const { default: puppeteer } = await import("puppeteer");
                 browser = await puppeteer.launch({
                     headless: 'new',
                     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
@@ -927,6 +927,7 @@ router.get("/codeforces/editorial/:contestId", async (req, res) => {
 
                 console.log(`[Editorial] Launching Puppeteer to fetch: ${blogUrl}`);
 
+                const { default: puppeteer } = await import("puppeteer");
                 browser = await puppeteer.launch({
                     headless: 'new',
                     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']

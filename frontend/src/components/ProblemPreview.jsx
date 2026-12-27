@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Play, Clock, Database, Tag, Copy, Check, Globe, X, BookOpen, Loader2, ExternalLink, Youtube, Search, Code } from "lucide-react";
 import "katex/dist/katex.min.css";
 import katex from "katex";
+import DOMPurify from "dompurify";
 import { getEditorial, extractCodeBlocks } from "../utils/editorialService";
 // SyntaxHighlighter removed
 // import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -52,7 +53,7 @@ const renderMath = (html, options = {}) => {
                 throwOnError: false, 
                 displayMode,
                 strict: false,
-                trust: true,
+                trust: false,
                 macros: {
                     "\\le": "\\leq",
                     "\\ge": "\\geq",
@@ -108,10 +109,10 @@ const renderMath = (html, options = {}) => {
     
     if (!skipDollarMath) {
         // 6. Handle display math $$ ... $$ (double dollar - MUST come before single)
-        result = result.replace(/\$\$([^\$]+?)\$\$/g, (match, tex) => safeRender(tex, true));
+        result = result.replace(/\$\$([^$]+?)\$\$/g, (match, tex) => safeRender(tex, true));
         
         // 7. Handle inline math $ ... $ (single dollar - must be careful not to match already processed $$)
-        result = result.replace(/(?<!\$)\$([^\$\n]+?)\$(?!\$)/g, (match, tex) => {
+        result = result.replace(/(?<!\$)\$([^$\n]+?)\$(?!\$)/g, (match, tex) => {
             return safeRender(tex, false);
         });
     }
@@ -186,7 +187,12 @@ const wrapBareLatexOutsideMath = (html) => {
 };
 
 
-/* ... */
+function formatProblemText(html, isLeetCode) {
+    const rendered = isLeetCode
+        ? renderMath(html, { skipDollarMath: true })
+        : renderMath(wrapBareLatexOutsideMath(normalizeMathJaxHtml(html)));
+    return DOMPurify.sanitize(rendered);
+}
 
 
 
@@ -219,6 +225,11 @@ const CopyButton = ({ text }) => {
 export default function ProblemPreview({ problem, onCodeNow }) {
     if (!problem) return <div style={{ padding: "24px", color: "#666" }}>Select a problem to view details.</div>;
 
+    const identity = [problem.provider, problem.contestId, problem.index, problem.titleSlug, problem.id, problem.url].join("|");
+    return <ProblemDetails key={identity} problem={problem} onCodeNow={onCodeNow} />;
+}
+
+function ProblemDetails({ problem, onCodeNow }) {
     // --- EDITORIAL STATE ---
     const [showEditorial, setShowEditorial] = useState(false);
     const [editorial, setEditorial] = useState(null);
@@ -287,22 +298,17 @@ export default function ProblemPreview({ problem, onCodeNow }) {
         // Step 5: Make CF blog links point to codeforces.com
         processed = processed.replace(/<a[^>]*href="\/([^"]*)"[^>]*>/gi, '<a href="https://codeforces.com/$1" target="_blank">');
         
-        return processed;
+        return DOMPurify.sanitize(processed);
     };
 
     const isLeetCode = problem.provider === "leetcode";
-    const mathOptions = { skipDollarMath: isLeetCode };
     const processedDescription = React.useMemo(
-        () => isLeetCode 
-            ? renderMath(problem.description, mathOptions)
-            : renderMath(wrapBareLatexOutsideMath(normalizeMathJaxHtml(problem.description))),
-        [problem.description, problem.provider]
+        () => formatProblemText(problem.description, isLeetCode),
+        [problem.description, isLeetCode]
     );
     const processedNote = React.useMemo(
-        () => isLeetCode
-            ? renderMath(problem.note, mathOptions)
-            : renderMath(wrapBareLatexOutsideMath(normalizeMathJaxHtml(problem.note))),
-        [problem.note, problem.provider]
+        () => formatProblemText(problem.note, isLeetCode),
+        [problem.note, isLeetCode]
     );
 
     if (!processedDescription && !processedNote && !problem.isSolved) {
