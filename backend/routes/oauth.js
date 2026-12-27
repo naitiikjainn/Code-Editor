@@ -4,6 +4,7 @@ import crypto from "crypto";
 import User from "../models/User.js";
 import redis from "../config/redis.js";
 import { generateAccessToken, generateRefreshToken } from "../utils/tokenHelpers.js";
+import { getFrontendUrl } from "../config/frontendUrl.js";
 
 const router = express.Router();
 
@@ -79,9 +80,9 @@ router.get("/google/url", async (req, res) => {
 
 // Step 2: Google OAuth Callback
 router.get("/google/callback", async (req, res) => {
+  const frontendUrl = getFrontendUrl();
   try {
     const { code, state, error } = req.query;
-    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
 
     if (error) {
       return res.redirect(`${frontendUrl}/auth/callback?error=${encodeURIComponent(error)}`);
@@ -176,7 +177,6 @@ router.get("/google/callback", async (req, res) => {
 
   } catch (err) {
     console.error("Google OAuth error:", err);
-    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
     res.redirect(`${frontendUrl}/auth/callback?error=server_error`);
   }
 });
@@ -212,9 +212,9 @@ router.get("/github/url", async (req, res) => {
 
 // Step 2: GitHub OAuth Callback
 router.get("/github/callback", async (req, res) => {
+  const frontendUrl = getFrontendUrl();
   try {
     const { code, state, error } = req.query;
-    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
 
     if (error) {
       return res.redirect(`${frontendUrl}/auth/callback?error=${encodeURIComponent(error)}`);
@@ -332,7 +332,6 @@ router.get("/github/callback", async (req, res) => {
 
   } catch (err) {
     console.error("GitHub OAuth error:", err);
-    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
     res.redirect(`${frontendUrl}/auth/callback?error=server_error`);
   }
 });
@@ -410,7 +409,7 @@ router.post("/logout", async (req, res) => {
           user.removeRefreshToken(refreshToken);
           await user.save();
         }
-      } catch (e) {
+      } catch {
         // Token might be expired, try with refresh token
       }
     }

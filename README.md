@@ -136,7 +136,7 @@ Edit `.env` with your credentials:
 MONGO_URI=mongodb://localhost:27017/codeplay
 JWT_SECRET=your-super-secret-jwt-key
 
-# Frontend/Backend URLs
+# Frontend/Backend URLs (CodePlay production uses FRONTEND_URL=https://www.cod-play.tech)
 FRONTEND_URL=http://localhost:5173
 BACKEND_URL=http://localhost:5000
 

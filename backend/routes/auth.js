@@ -1,9 +1,9 @@
 import express from "express";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import nodemailer from "nodemailer";
 import User from "../models/User.js";
+import { getFrontendUrl } from "../config/frontendUrl.js";
 import authMiddleware from "../middleware/authMiddleware.js";
 import { generateAccessToken, generateRefreshToken } from "../utils/tokenHelpers.js";
 
@@ -320,7 +320,7 @@ router.post("/forgot-password", async (req, res) => {
       }
     });
 
-    const resetLink = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/reset-password?token=${resetToken}`;
+    const resetLink = `${getFrontendUrl()}/reset-password?token=${resetToken}`;
 
     const mailOptions = {
       from: '"CodePlay" <no-reply@codeplay.com>',
