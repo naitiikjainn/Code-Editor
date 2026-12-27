@@ -2,30 +2,6 @@
 
 importScripts("leetcode.js");
 
-let creating; // A global promise to avoid concurrency issues
-async function setupOffscreenDocument(path) {
-    // Check if an offscreen document already exists
-    const existingContexts = await chrome.runtime.getContexts({
-        contextTypes: ['OFFSCREEN_DOCUMENT'],
-        documentUrls: [path]
-    });
-
-    if (existingContexts.length > 0) return;
-
-    // Create if not exists
-    if (creating) {
-        await creating;
-    } else {
-        creating = chrome.offscreen.createDocument({
-            url: path,
-            reasons: ['DOM_PARSER'],
-            justification: 'To parse HTML for CSRF tokens and problem details',
-        });
-        await creating;
-        creating = null;
-    }
-}
-
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "CHECK_LOGIN_STATUS") {
         (async () => {
@@ -36,7 +12,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
             // 1. Check Codeforces
             try {
-                const res = await fetch("https://codeforces.com", { credentials: 'include' });
+                const res = await fetch("https://codeforces.com", { credentials: "include", signal: AbortSignal.timeout(6000) });
                 const html = await res.text();
                 const match = html.match(/href="\/profile\/([^"]+)"[^>]*>[^<]+<\/a>\s*\|\s*<a[^>]*logout/i);
                 if (match && match[1]) {
@@ -59,12 +35,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true;
     }
 
+    const allowed = ["https://cod-play.tech", "https://www.cod-play.tech", "http://localhost:5173"];
+    if (!sender.tab || sender.frameId !== 0 || !allowed.includes(sender.origin)) {
+        sendResponse({ success: false, error: "Open CodePlay to use this action." });
+        return;
+    }
+
     if (message.type === "SUBMIT_LEETCODE" || message.type === "GET_LEETCODE_SOLVED") {
-        const allowed = ["https://cod-play.tech", "https://www.cod-play.tech", "http://localhost:5173"];
-        if (!sender.tab || sender.frameId !== 0 || !allowed.includes(sender.origin)) {
-            sendResponse({ success: false, error: "Open CodePlay to use this action." });
-            return;
-        }
         const task = message.type === "SUBMIT_LEETCODE"
             ? submitLeetCode(message.payload, sender, message.requestId)
             : getLeetCodeSolved();
@@ -74,219 +51,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === "SUBMIT_CODEFORCES") {
-        const { contestId, problemIndex, code, languageId } = message.payload;
-
-        // First try to find an existing Codeforces tab
+        const { contestId, problemIndex, code, languageId } = message.payload || {};
+        if (!/^\d{1,10}$/.test(contestId) || !/^[A-Z][A-Z0-9]*$/i.test(problemIndex || "") ||
+            typeof code !== "string" || !code.trim()) {
+            sendResponse({ success: false, error: "Invalid Codeforces problem or solution." });
+            return;
+        }
         (async () => {
-            let hiddenWindow = null;
-            let tab = null;
+            let tab;
             try {
-                // Check if user is logged in first
-                const loginCheck = await fetch("https://codeforces.com", { credentials: 'include' });
-                const loginHtml = await loginCheck.text();
-                if (!loginHtml.includes("/logout")) {
-                    sendResponse({ success: false, error: "Not logged in to Codeforces. Please log in first." });
-                    return;
+                const response = await fetch("https://codeforces.com", { credentials: "include", signal: AbortSignal.timeout(10000) });
+                const html = await response.text();
+                if (!html.includes("/logout")) throw new Error("Not logged in to Codeforces. Please log in first.");
+                const handle = html.match(/href="\/profile\/([^"]+)"/)?.[1];
+                const url = `https://codeforces.com/contest/${contestId}/submit`;
+                tab = await chrome.tabs.create({ url, active: false, windowId: sender.tab.windowId });
+                // Only retry the read-only probe, never repeat an ambiguous submission.
+                let ready = false;
+                for (let i = 0; i < 50; i++) {
+                    const check = await chrome.tabs.sendMessage(tab.id, { type: "CODEPLAY_CHECK_LOGIN" }).catch(() => null);
+                    if (check?.success) { ready = true; break; }
+                    await new Promise(resolve => setTimeout(resolve, 500));
                 }
-
-                // Extract handle for later polling
-                const handleMatch = loginHtml.match(/href="\/profile\/([^"]+)"/);
-                const handle = handleMatch ? handleMatch[1] : null;
-
-                console.log(`[CodePlay] Logged in as: ${handle}`);
-                console.log(`[CodePlay] Submitting ${contestId}${problemIndex}...`);
-
-                // Try multiple submit URLs
-                const submitUrls = [
-                    `https://codeforces.com/contest/${contestId}/submit`,
-                    `https://codeforces.com/problemset/submit`
-                ];
-
-                let submitSuccess = false;
-
-                // Create a minimized window to keep the tab hidden
-                try {
-                    hiddenWindow = await chrome.windows.create({
-                        url: 'about:blank',
-                        type: 'popup',
-                        state: 'minimized',
-                        width: 1,
-                        height: 1,
-                        left: -1000,
-                        top: -1000,
-                        focused: false
-                    });
-                } catch (e) {
-                    console.log('[CodePlay] Could not create hidden window, using background tab');
+                if (!ready) throw new Error("Codeforces submission page did not load.");
+                const submittedAt = Math.floor(Date.now() / 1000);
+                const result = await chrome.tabs.sendMessage(tab.id, {
+                    type: "CODEPLAY_PERFORM_SUBMIT", payload: { contestId, problemIndex, code, languageId }
+                });
+                if (!result?.success) throw new Error(result?.error || "Check your submissions on Codeforces.");
+                sendResponse({ success: true, message: result.message, handle });
+                if (handle) pollVerdict(contestId, problemIndex, handle, submittedAt);
+            } catch (error) {
+                sendResponse({ success: false, error: error.message });
+            } finally {
+                const current = tab && await chrome.tabs.get(tab.id).catch(() => null);
+                if (current && !current.active && current.url?.startsWith("https://codeforces.com/")) {
+                    await chrome.tabs.remove(tab.id).catch(() => {});
                 }
-
-                for (const submitUrl of submitUrls) {
-                    if (submitSuccess) break;
-
-                    console.log(`[CodePlay] Opening: ${submitUrl}`);
-
-                    // Create tab in hidden window or as background tab
-                    if (hiddenWindow) {
-                        tab = await chrome.tabs.create({ url: submitUrl, windowId: hiddenWindow.id, active: false });
-                    } else {
-                        tab = await chrome.tabs.create({ url: submitUrl, active: false });
-                    }
-
-                    // Wait for tab to load and get result
-                    const result = await new Promise((resolve, reject) => {
-                        let attempts = 0;
-                        const maxAttempts = 60; // Retry for up to ~30s while waiting for content script
-                        let timeoutId = null;
-                        let retryTimeoutId = null;
-
-                        const clearAll = () => {
-                            if (timeoutId) {
-                                clearTimeout(timeoutId);
-                                timeoutId = null;
-                            }
-                            if (retryTimeoutId) {
-                                clearTimeout(retryTimeoutId);
-                                retryTimeoutId = null;
-                            }
-                            chrome.tabs.onUpdated.removeListener(onUpdated);
-                        };
-
-                        const scheduleRetry = () => {
-                            if (retryTimeoutId) return;
-                            retryTimeoutId = setTimeout(() => {
-                                retryTimeoutId = null;
-                                sendSubmissionRequest();
-                            }, 500);
-                        };
-
-                        const sendSubmissionRequest = () => {
-                            attempts++;
-                            if (attempts > maxAttempts) {
-                                clearAll();
-                                reject(new Error("Content script not responding"));
-                                return;
-                            }
-
-                            chrome.tabs.sendMessage(tab.id, {
-                                type: "CODEPLAY_PERFORM_SUBMIT",
-                                payload: { contestId, problemIndex, code, languageId }
-                            }, (response) => {
-                                if (chrome.runtime.lastError) {
-                                    const message = chrome.runtime.lastError.message || "";
-                                    if (message.includes("Receiving end") || message.includes("No window with id")) {
-                                        // Content script not ready yet, retry shortly
-                                        scheduleRetry();
-                                    } else {
-                                        clearAll();
-                                        reject(new Error(message));
-                                    }
-                                    return;
-                                }
-
-                                if (response) {
-                                    clearAll();
-                                    resolve(response);
-                                }
-                            });
-                        };
-
-                        const onUpdated = (tabId, changeInfo) => {
-                            if (tabId === tab.id && changeInfo.status === "complete") {
-                                chrome.tabs.onUpdated.removeListener(onUpdated);
-                                sendSubmissionRequest();
-                            }
-                        };
-
-                        chrome.tabs.onUpdated.addListener(onUpdated);
-
-                        // Fallback in case the tab is already loaded
-                        chrome.tabs.get(tab.id, (createdTab) => {
-                            if (chrome.runtime.lastError) {
-                                clearAll();
-                                reject(new Error(chrome.runtime.lastError.message));
-                                return;
-                            }
-                            if (createdTab.status === "complete") {
-                                chrome.tabs.onUpdated.removeListener(onUpdated);
-                                sendSubmissionRequest();
-                            }
-                        });
-
-                        timeoutId = setTimeout(() => {
-                            clearAll();
-                            reject(new Error("Page load timeout"));
-                        }, 60000);
-                    });
-
-                    // Close the tab
-                    try { chrome.tabs.remove(tab.id); } catch (e) { }
-
-                    // Close hidden window if this was the last URL or success
-                    if (submitSuccess || submitUrl === submitUrls[submitUrls.length - 1]) {
-                        if (hiddenWindow) {
-                            try { chrome.windows.remove(hiddenWindow.id); } catch (e) { }
-                            hiddenWindow = null;
-                        }
-                    }
-
-                    if (result.success) {
-                        submitSuccess = true;
-                        sendResponse({ success: true, message: result.message, handle });
-
-                        // Start polling for verdict
-                        if (handle) {
-                            pollVerdict(contestId, problemIndex, handle);
-                        }
-                        return;
-                    } else if (result.error && !result.error.includes("All submit URLs failed")) {
-                        // Got a specific error, return it
-                        // Ensure hidden window is closed
-                        if (hiddenWindow) {
-                            try { chrome.windows.remove(hiddenWindow.id); } catch (e) { }
-                        }
-                        sendResponse(result);
-                        return;
-                    }
-                    // Otherwise try next URL
-                }
-
-                // Ensure hidden window is closed
-                if (hiddenWindow) {
-                    try { chrome.windows.remove(hiddenWindow.id); } catch (e) { }
-                }
-
-                if (!submitSuccess) {
-                    sendResponse({ success: false, error: "Failed to submit. Please try again or submit manually." });
-                }
-
-            } catch (err) {
-                console.error("[CodePlay] Submit Error:", err);
-                if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
-                // Ensure hidden window is closed on error
-                if (hiddenWindow) {
-                    try { chrome.windows.remove(hiddenWindow.id); } catch (e) { }
-                }
-                sendResponse({ success: false, error: err.message });
             }
         })();
         return true;
     }
 
-    // POLL FUNCTION
-    async function pollVerdict(contestId, index, handle) {
-        if (!handle) {
-            try {
-                const res = await fetch("https://codeforces.com", { credentials: 'include' });
-                const html = await res.text();
-                const match = html.match(/href="\/profile\/([^"]+)"/);
-                if (match) handle = match[1];
-            } catch (e) { return; }
-        }
-
-        if (!handle) return;
-
-        console.log(`[CodePlay] Polling verdict for ${handle} on ${contestId}${index}`);
-
+    function pollVerdict(contestId, index, handle, submittedAt) {
         let attempts = 0;
         const interval = setInterval(async () => {
             attempts++;
@@ -296,11 +103,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             }
 
             try {
-                const res = await fetch(`https://codeforces.com/api/user.status?handle=${handle}&from=1&count=10`);
+                const res = await fetch(`https://codeforces.com/api/user.status?handle=${encodeURIComponent(handle)}&from=1&count=10`);
                 const data = await res.json();
                 if (data.status === "OK") {
                     const submission = data.result.find(s =>
-                        s.contestId == contestId && s.problem.index == index
+                        s.contestId == contestId && s.problem.index === index && s.creationTimeSeconds >= submittedAt
                     );
 
                     if (submission && submission.verdict && submission.verdict !== "TESTING") {
@@ -327,147 +134,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }, 3000);
     }
 
-    // CODEFORCES TAB SCRAPER (Reliable Bypass for Cloudflare 403)
-    if (message.type === "FETCH_CODEFORCES_PROBLEM") {
-        const { url } = message.payload;
-        (async () => {
-            let hiddenWindow = null;
-            let tab = null;
-
-            const cleanup = () => {
-                if (tab) {
-                    try { chrome.tabs.remove(tab.id); } catch (e) { }
-                }
-                if (hiddenWindow) {
-                    try { chrome.windows.remove(hiddenWindow.id); } catch (e) { }
-                }
-            };
-
-            try {
-                console.log(`[CodePlay] Fetching problem: ${url}`);
-
-                // 1. Check Cache first
-                const cached = await new Promise(r => chrome.storage.local.get([url], r));
-                if (cached[url]) {
-                    console.log(`[CodePlay] Cache HIT for ${url}`);
-                    sendResponse({ success: true, html: cached[url] });
-                    return;
-                }
-
-                console.log(`[CodePlay] Cache MISS - Opening Tab for ${url}...`);
-
-                // 2. Create hidden window for stealth scraping
-                try {
-                    hiddenWindow = await chrome.windows.create({
-                        url: 'about:blank',
-                        type: 'popup',
-                        state: 'minimized',
-                        width: 1,
-                        height: 1,
-                        left: -1000,
-                        top: -1000,
-                        focused: false
-                    });
-                    console.log(`[CodePlay] Created hidden window: ${hiddenWindow.id}`);
-                } catch (e) {
-                    console.log('[CodePlay] Could not create hidden window, using background tab');
-                }
-
-                // 3. Open Tab in hidden window or background
-                if (hiddenWindow) {
-                    tab = await chrome.tabs.create({ url: url, windowId: hiddenWindow.id, active: false });
-                } else {
-                    tab = await chrome.tabs.create({ url: url, active: false });
-                }
-                console.log(`[CodePlay] Created tab: ${tab.id}`);
-
-                // 4. Wait for tab to complete loading first
-                await new Promise((resolve, reject) => {
-                    const timeout = setTimeout(() => {
-                        reject(new Error("Tab load timeout"));
-                    }, 30000);
-
-                    const onUpdated = (tabId, changeInfo) => {
-                        if (tabId === tab.id && changeInfo.status === "complete") {
-                            chrome.tabs.onUpdated.removeListener(onUpdated);
-                            clearTimeout(timeout);
-                            resolve();
-                        }
-                    };
-
-                    chrome.tabs.onUpdated.addListener(onUpdated);
-
-                    // Check if already complete
-                    chrome.tabs.get(tab.id, (t) => {
-                        if (t && t.status === "complete") {
-                            chrome.tabs.onUpdated.removeListener(onUpdated);
-                            clearTimeout(timeout);
-                            resolve();
-                        }
-                    });
-                });
-
-                console.log(`[CodePlay] Tab loaded, waiting for content script...`);
-
-                // 5. Small delay to ensure content script is injected
-                await new Promise(r => setTimeout(r, 500));
-
-                // 6. Scrape with retries
-                const scrapeResult = await new Promise((resolve, reject) => {
-                    let attempts = 0;
-                    const maxAttempts = 40; // 20 seconds max
-
-                    const tryScape = () => {
-                        attempts++;
-                        if (attempts > maxAttempts) {
-                            reject(new Error("Content script not responding after " + maxAttempts + " attempts"));
-                            return;
-                        }
-
-                        chrome.tabs.sendMessage(tab.id, { type: "CODEPLAY_SCRAPE_CURRENT_TAB" }, (response) => {
-                            if (chrome.runtime.lastError) {
-                                console.log(`[CodePlay] Scrape attempt ${attempts}: ${chrome.runtime.lastError.message}`);
-                                setTimeout(tryScape, 500);
-                                return;
-                            }
-                            if (response && response.success) {
-                                console.log(`[CodePlay] Scrape SUCCESS on attempt ${attempts}`);
-                                resolve(response.html);
-                            } else {
-                                setTimeout(tryScape, 500);
-                            }
-                        });
-                    };
-
-                    tryScape();
-                });
-
-                // 7. Cleanup
-                cleanup();
-
-                // 8. Verify & Cache
-                const html = scrapeResult;
-                if (html.length < 500 && !html.trim().startsWith('{')) {
-                    throw new Error("Content Blocked (Cloudflare/Short Response)");
-                }
-
-                console.log(`[CodePlay] Successfully scraped ${url} (${html.length} bytes)`);
-                chrome.storage.local.set({ [url]: html });
-                sendResponse({ success: true, html });
-
-            } catch (err) {
-                console.error("[CodePlay] Tab Scrape Error:", err);
-                cleanup();
-                sendResponse({ success: false, error: err.message });
-            }
-        })();
-        return true;
-    }
-
     if (message.type === "GET_CODEFORCES_HANDLE") {
         (async () => {
             try {
-                const res = await fetch("https://codeforces.com");
+                const res = await fetch("https://codeforces.com", { credentials: "include", signal: AbortSignal.timeout(8000) });
                 const html = await res.text();
                 if (!html.includes("/logout")) throw new Error("Not logged in to Codeforces");
                 const match = html.match(/href="\/profile\/([^"]+)"[^>]*>[^<]+<\/a>\s*\|\s*<a[^>]*logout/i);
@@ -483,89 +153,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true;
     }
 
-    if (message.type === "FETCH_LEETCODE_PROBLEM") {
-        const { titleSlug } = message.payload;
+    if (message.type === "FETCH_CODEFORCES_PROBLEM") {
+        const { url } = message.payload || {};
+        if (typeof url !== "string" || !/^https:\/\/codeforces\.com\/(?:contest\/\d+\/problem\/[a-z\d]+|problemset\/problem\/\d+\/[a-z\d]+|blog\/entry\/\d+)\/?(?:\?locale=en)?$/i.test(url)) {
+            sendResponse({ success: false, error: "Invalid Codeforces problem or editorial URL." });
+            return;
+        }
         (async () => {
             try {
-                const query = `
-                    query getQuestionDetail($titleSlug: String!) {
-                        question(titleSlug: $titleSlug) {
-                            questionId
-                            title
-                            content
-                            difficulty
-                            exampleTestcases
-                            topicTags { name }
-                            codeSnippets { lang, code }
-                        }
-                    }
-                `;
-
-                const res = await fetch("https://leetcode.com/graphql", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        query,
-                        variables: { titleSlug }
-                    }),
-                    credentials: 'include'
-                });
-
-                const data = await res.json();
-                sendResponse({ success: true, data: data.data.question });
-            } catch (err) {
-                console.error("LC Fetch Error", err);
-                sendResponse({ success: false, error: err.message });
-            }
-        })();
-        return true;
-    }
-
-    // --- INTEGRATING OFFSCREEN PARSING (Feature 1 & 3) ---
-    if (message.type === "PARSE_HTML_OFFSCREEN") {
-        (async () => {
-            // CHECK: If chrome.offscreen is available (Chrome), use it.
-            // If not (Firefox), try direct DOMParser (allowed in Firefox Background Scripts).
-            if (chrome.offscreen) {
-                await setupOffscreenDocument('offscreen.html');
-                chrome.runtime.sendMessage({
-                    type: 'PARSE_CODEFORCES_HTML',
-                    target: 'offscreen',
-                    data: message.payload
-                }, (response) => {
-                    sendResponse(response);
-                });
-            } else {
-                // FALLBACK: Firefox Background Script (has DOM access)
-                try {
-                    const { html } = message.payload;
-                    const parser = new DOMParser();
-                    const doc = parser.parseFromString(html, 'text/html');
-
-                    // Robust CSRF extraction (Same logic as offscreen.js)
-                    let csrfToken = null;
-                    const metaCsrf = doc.querySelector('meta[name="csrf-token"]');
-                    const inputCsrf = doc.querySelector('input[name="csrf_token"]');
-                    const dataCsrf = doc.querySelector('[data-csrf]');
-
-                    if (inputCsrf) csrfToken = inputCsrf.value;
-                    else if (metaCsrf) csrfToken = metaCsrf.content;
-                    else if (dataCsrf) csrfToken = dataCsrf.getAttribute('data-csrf');
-
-                    sendResponse({
-                        success: true,
-                        csrfToken,
-                        title: doc.title
-                    });
-                } catch (e) {
-                    sendResponse({ success: false, error: "Direct Parsing Failed: " + e.message });
+                // Only public content can be cached. Never return an authenticated page.
+                const key = "public:" + url;
+                const cached = (await chrome.storage.local.get(key))?.[key];
+                if (cached && Date.now() - cached.time < 3600000) {
+                    sendResponse({ success: true, html: cached.html });
+                    return;
                 }
+                const response = await fetch(url, { credentials: "omit", redirect: "error", signal: AbortSignal.timeout(8000) });
+                if (!response.ok) throw new Error(`Codeforces returned HTTP ${response.status}.`);
+                const html = await response.text();
+                if (!html.includes(url.includes("/blog/") ? "ttypography" : "problem-statement")) {
+                    throw new Error("Codeforces content unavailable. Check access on Codeforces.");
+                }
+                await chrome.storage.local.set({ [key]: { time: Date.now(), html } }).catch(() => {});
+                sendResponse({ success: true, html });
+            } catch (error) {
+                sendResponse({ success: false, error: error.message });
             }
         })();
         return true;
     }
 });
-
-

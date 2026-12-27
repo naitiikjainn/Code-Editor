@@ -2,7 +2,7 @@
 const isEditor = ["https://cod-play.tech", "https://www.cod-play.tech", "http://localhost:5173"].includes(location.origin);
 
 function announceHelper() {
-    window.postMessage({ type: "CODEPLAY_EXTENSION_READY", leetcode: true }, location.origin);
+    window.postMessage({ type: "CODEPLAY_EXTENSION_READY", leetcode: true, backgroundSubmit: true, helperId: chrome.runtime.id }, location.origin);
 }
 if (isEditor) announceHelper();
 
@@ -45,16 +45,18 @@ window.addEventListener("message", (event) => {
     }
 
     const { type, requestId } = event.data;
-    if (type === "CODEPLAY_SUBMIT_LEETCODE" || type === "CODEPLAY_GET_LEETCODE_SOLVED") {
+    const submitting = type === "CODEPLAY_SUBMIT_LEETCODE_BACKGROUND" || type === "CODEPLAY_SUBMIT_LEETCODE";
+    if (submitting || type === "CODEPLAY_GET_LEETCODE_SOLVED") {
+        if (event.data.helperId && event.data.helperId !== chrome.runtime.id) return;
         const reply = payload => window.postMessage({
             type: "CODEPLAY_LEETCODE_RESULT", requestId, payload
         }, location.origin);
-        if (type === "CODEPLAY_SUBMIT_LEETCODE" && !navigator.userActivation.isActive) {
+        if (submitting && !navigator.userActivation.isActive) {
             reply({ success: false, error: "Click Submit in the editor to send your solution." });
             return;
         }
         safelySendMessage({
-            type: type === "CODEPLAY_SUBMIT_LEETCODE" ? "SUBMIT_LEETCODE" : "GET_LEETCODE_SOLVED",
+            type: submitting ? "SUBMIT_LEETCODE" : "GET_LEETCODE_SOLVED",
             requestId,
             payload: event.data.payload
         }, reply);
@@ -62,56 +64,43 @@ window.addEventListener("message", (event) => {
     }
 
     if (event.data.type === "CODEPLAY_SUBMIT_CODEFORCES") {
+        if (!navigator.userActivation.isActive) {
+            window.postMessage({ type: "CODEPLAY_SUBMIT_RESULT", requestId, payload: { success: false, error: "Click Submit to send your solution." } }, location.origin);
+            return;
+        }
         const payload = event.data.payload;
-        console.log("[CodePlay Helper] Submitting to Codeforces...");
-        console.log("[CodePlay Helper] Code length:", payload.code?.length);
         safelySendMessage({ type: "SUBMIT_CODEFORCES", payload: payload }, (response) => {
-            console.log("[CodePlay Helper] Codeforces Result:", response);
             window.postMessage({ type: "CODEPLAY_SUBMIT_RESULT", requestId, payload: response }, location.origin);
         });
     }
 
     if (event.data.type === "CODEPLAY_FETCH_CF_HTML") {
-        console.log("[CodePlay Helper] Fetching CF HTML for:", event.data.payload?.url);
         safelySendMessage({ type: "FETCH_CODEFORCES_PROBLEM", payload: event.data.payload }, (response) => {
-            console.log("[CodePlay Helper] CF HTML Result received, success:", response?.success);
-            window.postMessage({ type: "CODEPLAY_CF_HTML_RESULT", payload: response }, "*");
+            window.postMessage({ type: "CODEPLAY_CF_HTML_RESULT", requestId, payload: response }, location.origin);
         });
     }
 
     if (event.data.type === "CODEPLAY_FETCH_CF_HANDLE") {
-        console.log("[CodePlay Helper] Fetching Codeforces Handle...");
         safelySendMessage({ type: "GET_CODEFORCES_HANDLE" }, (response) => {
-            window.postMessage({ type: "CODEPLAY_CF_HANDLE_RESULT", payload: response }, "*");
+            window.postMessage({ type: "CODEPLAY_CF_HANDLE_RESULT", requestId, payload: response }, location.origin);
         });
     }
 
-    // NEW: Check login status
     if (event.data.type === "CODEPLAY_CHECK_CF_LOGIN") {
-        console.log("[CodePlay Helper] Checking Codeforces Login...");
-        safelySendMessage({ type: "CHECK_CF_LOGIN" }, (response) => {
-            window.postMessage({ type: "CODEPLAY_CF_LOGIN_STATUS", payload: response }, "*");
+        safelySendMessage({ type: "CHECK_LOGIN_STATUS" }, (response) => {
+            window.postMessage({ type: "CODEPLAY_CF_LOGIN_STATUS", requestId, payload: response?.codeforces || response }, location.origin);
         });
     }
 });
 
 // --- CODEFORCES TAB HANDLING ---
-if (window.location.hostname.includes("codeforces.com")) {
+if (window.location.origin === "https://codeforces.com") {
 
     // Scrape/Submit Listener
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
-        // 1. Scrape HTML (For Problem Parsing)
-        if (request.type === "CODEPLAY_SCRAPE_CURRENT_TAB") {
-            console.log("[CodePlay Helper] Scraping requested by Background...");
-            const html = document.documentElement.outerHTML;
-            sendResponse({ success: true, html: html });
-            return true;
-        }
-
         // 2. Perform Submit (For Submission)
         if (request.type === "CODEPLAY_PERFORM_SUBMIT") {
-            console.log("[CodePlay Helper] Performing Tab-based Submission...");
             const { contestId, problemIndex, code, languageId } = request.payload;
 
             // Find CSRF Token using multiple methods
@@ -121,14 +110,12 @@ if (window.location.hostname.includes("codeforces.com")) {
             const meta = document.querySelector('meta[name="X-Csrf-Token"]');
             if (meta) {
                 csrfToken = meta.content;
-                console.log("[CodePlay] Found CSRF via meta tag");
             }
 
             // Method 2: Window.Codeforces object
             if (!csrfToken && typeof window.Codeforces !== 'undefined' && window.Codeforces.getCsrfToken) {
                 try {
                     csrfToken = window.Codeforces.getCsrfToken();
-                    console.log("[CodePlay] Found CSRF via Codeforces object");
                 } catch (e) { }
             }
 
@@ -143,7 +130,6 @@ if (window.location.hostname.includes("codeforces.com")) {
                     const match = document.body.innerHTML.match(pattern);
                     if (match) {
                         csrfToken = match[1];
-                        console.log("[CodePlay] Found CSRF via pattern");
                         break;
                     }
                 }
@@ -154,7 +140,6 @@ if (window.location.hostname.includes("codeforces.com")) {
                 const hiddenInput = document.querySelector('input[name="csrf_token"]');
                 if (hiddenInput) {
                     csrfToken = hiddenInput.value;
-                    console.log("[CodePlay] Found CSRF via hidden input");
                 }
             }
 
@@ -165,84 +150,45 @@ if (window.location.hostname.includes("codeforces.com")) {
             }
 
 
-            // Generate fingerprints (required by Codeforces)
-            const generateFingerprint = () => {
-                const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-                let result = '';
-                for (let i = 0; i < 32; i++) {
-                    result += chars.charAt(Math.floor(Math.random() * chars.length));
-                }
-                return result;
-            };
-
-            // Add a unique timestamp comment to prevent duplicate detection
-            // This ensures each submission is treated as unique by Codeforces
-            const timestamp = Date.now();
-            let uniqueCode = code;
-
-            // Add language-appropriate comment at the end
-            const langId = languageId || "54";
-            if (["54", "52", "50", "43", "61", "65"].includes(langId)) {
-                // C/C++/Java - use // comment
-                uniqueCode = code.trimEnd() + `\n// CodePlay ${timestamp}\n`;
-            } else if (["31", "40", "41", "7", "70"].includes(langId)) {
-                // Python - use # comment  
-                uniqueCode = code.trimEnd() + `\n# CodePlay ${timestamp}\n`;
-            } else if (["34"].includes(langId)) {
-                // JavaScript - use // comment
-                uniqueCode = code.trimEnd() + `\n// CodePlay ${timestamp}\n`;
-            } else {
-                // Generic - try // comment
-                uniqueCode = code.trimEnd() + `\n// CodePlay ${timestamp}\n`;
+            // Use the site's form data and the exact submitted source. Never add
+            // timestamps or invent form values to defeat duplicate checks.
+            const form = document.querySelector('input[name="programTypeId"], select[name="programTypeId"]')?.form;
+            if (!form) {
+                sendResponse({ success: false, error: "Codeforces submission form unavailable. Check contest access." });
+                return;
             }
+            const formData = new FormData(form);
+            formData.set("csrf_token", csrfToken);
+            formData.set("action", "submitSolution");
+            formData.set("contestId", contestId);
+            formData.set("submittedProblemIndex", problemIndex);
+            formData.set("programTypeId", languageId || "54");
+            formData.set("source", code);
+            formData.set("tabSize", "4");
+            formData.set("sourceCodeConfirmed", "true");
 
-            console.log("[CodePlay] Added timestamp:", timestamp);
-
-            // Prepare FormData
-            const formData = new FormData();
-            formData.append("csrf_token", csrfToken);
-            formData.append("ftaa", generateFingerprint());
-            formData.append("bfaa", generateFingerprint());
-            formData.append("action", "submitSolution");
-            formData.append("contestId", contestId);
-            formData.append("submittedProblemIndex", problemIndex);
-            formData.append("programTypeId", languageId || "54");
-            formData.append("source", uniqueCode);
-            formData.append("tabSize", "4");
-            formData.append("_tta", Math.floor(Math.random() * 1000).toString());
-            formData.append("sourceCodeConfirmed", "true");
-
-            // Try contest submit URL first, then problemset
-            const submitUrls = [
-                `https://codeforces.com/contest/${contestId}/submit`,
-                `https://codeforces.com/problemset/submit`
-            ];
-
-            const trySubmit = async (urlIndex) => {
-                if (urlIndex >= submitUrls.length) {
-                    sendResponse({ success: false, error: "All submit URLs failed" });
+            const trySubmit = async () => {
+                const url = location.pathname;
+                if (url !== `/contest/${contestId}/submit` && url !== "/problemset/submit") {
+                    sendResponse({ success: false, error: "Codeforces redirected away from the submission page." });
                     return;
                 }
-
-                const url = submitUrls[urlIndex];
-                console.log(`[CodePlay] Trying submit to: ${url}`);
 
                 try {
                     const res = await fetch(url, {
                         method: "POST",
                         body: formData,
                         credentials: 'include',
-                        redirect: 'follow'
+                        redirect: 'follow',
+                        signal: AbortSignal.timeout(15000)
                     });
 
                     const responseUrl = res.url;
                     const responseText = await res.text();
 
-                    console.log("[CodePlay] Submit response URL:", responseUrl);
-                    console.log("[CodePlay] Submit response status:", res.status);
 
                     // Check for success indicators
-                    if (responseUrl.includes("/my") || responseUrl.includes("/status")) {
+                    if (res.ok && (responseUrl.includes("/my") || responseUrl.includes("/status"))) {
                         sendResponse({ success: true, message: "Submission queued successfully!" });
                         return;
                     }
@@ -268,33 +214,14 @@ if (window.location.hostname.includes("codeforces.com")) {
                         return;
                     }
 
-                    // Check if we ended up on the problem page (submission may have failed)
-                    if (responseText.includes("problem-statement") && !responseUrl.includes("/my")) {
-                        trySubmit(urlIndex + 1);
-                        return;
-                    }
-
-                    // If we see the submit form again, it means submission failed
-                    if (responseText.includes('name="submitSolution"') || responseText.includes('programTypeId')) {
-                        const errorMatch = responseText.match(/<span class="error[^"]*">([^<]+)<\/span>/);
-                        if (errorMatch) {
-                            sendResponse({ success: false, error: errorMatch[1] });
-                            return;
-                        }
-                        trySubmit(urlIndex + 1);
-                        return;
-                    }
-
-                    // Default: assume success if no obvious error
-                    sendResponse({ success: true, message: "Submission sent (check Codeforces for status)" });
-
-                } catch (err) {
-                    console.error("[CodePlay] Submit fetch error:", err);
-                    trySubmit(urlIndex + 1);
+                    const detail = responseText.match(/<span class="error[^"]*">([^<]+)<\/span>/)?.[1];
+                    sendResponse({ success: false, error: detail || "Codeforces did not confirm the submission. Check your submissions before retrying." });
+                } catch {
+                    sendResponse({ success: false, error: "Connection lost. Check Codeforces before retrying." });
                 }
             };
 
-            trySubmit(0);
+            trySubmit();
             return true; // Keep channel open for async response
         }
 

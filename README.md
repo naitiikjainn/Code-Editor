@@ -185,9 +185,9 @@ The frontend runs on **http://localhost:5173**.
 
 ### 4. Chrome extension for direct submissions
 
-Load **CodePlay Helper 1.6** from `chrome-extension/` in Chrome, then refresh CodePlay. Use the same browser profile for CodePlay and the judge. See the [installation and submission guide](chrome-extension/README.md) for setup and troubleshooting.
+Load **CodePlay Helper 1.7** from `chrome-extension/` in Chrome, then refresh CodePlay. Use the same browser profile for CodePlay and the judge. See the [installation and submission guide](chrome-extension/README.md) for setup and troubleshooting.
 
-LeetCode submissions and solved-problem sync now run in the browser. Deploy the updated frontend and helper together. The editor saves completed submissions to CodePlay history with the existing public visibility setting.
+LeetCode submissions, verdict checks and solved-problem sync run in the extension service worker without opening a tab. Deploy the updated frontend and helper together. The editor saves completed submissions to CodePlay history with the existing public visibility setting.
 
 Check the CodePlay homepage for **CodePlay Helper connected** before starting a room. If the installed helper is older or unavailable, the editor lets you copy the solution and open the matching problem for manual submission. This fallback does not request LeetCode credentials or save a verdict.
 

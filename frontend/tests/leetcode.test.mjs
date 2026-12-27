@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { formatLeetCodeVerdict, leetCodeSnippet, prepareLeetCodeSubmission } from "../src/utils/leetcode.js";
-import { detectExtension, submitToLeetCode, HelperUnavailableError } from "../src/utils/extension.js";
+import { detectExtension, fetchViaExtension, submitToLeetCode, HelperUnavailableError } from "../src/utils/extension.js";
 
 const script = name => readFileSync(new URL("../../chrome-extension/" + name, import.meta.url), "utf8");
 const problem = { provider: "leetcode", titleSlug: "maximum-number-of-balloons", id: "1189", questionId: "1297" };
@@ -55,7 +55,7 @@ test("a stale helper or a stale response cannot trigger a new submission", async
         addEventListener: (_, fn) => listeners.add(fn),
         removeEventListener: (_, fn) => listeners.delete(fn),
         postMessage: ({ type, requestId }) => {
-            if (type === "CODEPLAY_PING_EXTENSION") return emit({ type: "CODEPLAY_EXTENSION_READY", leetcode: installed });
+            if (type === "CODEPLAY_PING_EXTENSION") return emit({ type: "CODEPLAY_EXTENSION_READY", leetcode: true, backgroundSubmit: installed });
             requests++;
             emit({ type: "CODEPLAY_LEETCODE_RESULT", requestId: "old", payload: { success: false } });
             emit({ type: "CODEPLAY_LEETCODE_RESULT", requestId, payload: { success: true, result: accepted } });
@@ -84,7 +84,7 @@ test("late helper injection wins over an old reply, without sending two solution
         postMessage: ({ type, requestId }, destination) => {
             assert.equal(destination, origin);
             if (type === "CODEPLAY_PING_EXTENSION") {
-                const ready = { type: "CODEPLAY_EXTENSION_READY", leetcode: true };
+                const ready = { type: "CODEPLAY_EXTENSION_READY", leetcode: true, backgroundSubmit: true };
                 emit(ready, {}, origin);
                 emit(ready, window, "https://example.com");
                 if (++probes === 2) {
@@ -93,7 +93,7 @@ test("late helper injection wins over an old reply, without sending two solution
                 }
                 return;
             }
-            assert.equal(type, "CODEPLAY_SUBMIT_LEETCODE");
+            assert.equal(type, "CODEPLAY_SUBMIT_LEETCODE_BACKGROUND");
             posts++;
             emit({ type: "CODEPLAY_LEETCODE_RESULT", requestId, payload: { success: true, result: accepted } });
         }
@@ -119,41 +119,48 @@ test("an unreachable helper offers manual submission without requesting cookies 
     assert.equal(listeners.size, 0);
 });
 
-// Exercise the real tab and worker scripts with an in-memory Chrome transport.
-// The clock advances at each poll, with no browser, account or network required.
-function fixture({ session = true, csrf = true, reuse = false, submit = { submission_id: 42 }, verdicts = [accepted] } = {}) {
-    const calls = [], receipts = [], removed = [];
-    let receive, now = 0, poll = 0;
+// The worker may only notify the original editor. No browser, judge tab or DOM
+// exists in this fixture, even for slow and failing verdicts.
+function fixture({ session = true, csrf = true, submit = { submission_id: 42 }, verdicts = [accepted] } = {}) {
+    const calls = [], receipts = [];
+    let now = 0, poll = 0;
     const chrome = {
-        runtime: { id: "helper", onMessage: { addListener: fn => { receive = fn; } } },
-        cookies: { get: async () => session ? { value: "private" } : null },
+        cookies: { get: async ({ name }) => name === "LEETCODE_SESSION"
+            ? session && { value: "private" } : csrf && { value: "mock" } },
         tabs: {
-            query: async () => reuse ? [{ id: 2 }] : [],
-            create: async () => ({ id: 2 }),
-            get: async () => ({ active: false, url: "https://leetcode.com/problems/" + solution.slug + "/" }),
-            remove: async id => removed.push(id),
-            sendMessage: async (id, message) => {
-                if (id === 1) return receipts.push(message);
-                return new Promise(resolve => receive(message, { id: "helper" }, resolve));
-            }
+            sendMessage: async (id, message) => receipts.push({ id, ...message })
         }
     };
-    const fetch = async (path, options) => {
+    const fetch = async (url, options) => {
+        assert.equal(new URL(url).origin, "https://leetcode.com");
+        const path = new URL(url).pathname;
         calls.push({ path, options });
         if (path === "/graphql") return Response.json({ data: { question: { questionId: "1297" } } });
         const reply = options.method === "POST" ? submit : verdicts[Math.min(poll++, verdicts.length - 1)];
+        if (reply instanceof Error) throw reply;
         return reply instanceof Response ? reply : Response.json(reply);
     };
-    vm.runInNewContext(script("leetcode-tab.js"), {
-        chrome, fetch, AbortSignal, location: { pathname: "/problems/" + solution.slug + "/" },
-        document: { cookie: csrf ? "other=test; csrftoken=mock" : "" }
-    });
-    const worker = vm.createContext({ chrome, AbortSignal, Date: { now: () => now },
+    const worker = vm.createContext({ chrome, fetch, AbortSignal, Date: { now: () => now },
         setTimeout: (fn, ms) => { now += ms; fn(); } });
     vm.runInContext(script("leetcode.js"), worker);
-    const run = (payload = solution) => worker.submitLeetCode(payload, { tab: { id: 1, windowId: 1 } }, "request");
-    return { run, calls, receipts, removed, posts: () => calls.filter(c => c.path.endsWith("/submit/")) };
+    const run = (payload = solution) => worker.submitLeetCode(payload, { tab: { id: 1 } }, "request");
+    return { run, calls, receipts, posts: () => calls.filter(c => c.path.endsWith("/submit/")) };
 }
+
+test("no LeetCode content script, window or tab fallback ships with the worker", () => {
+    const manifest = JSON.parse(script("manifest.json"));
+    assert.ok(manifest.host_permissions.includes("https://leetcode.com/*"));
+    assert.equal(manifest.content_scripts.flatMap(c => c.matches).some(s => s.includes("leetcode.com")), false);
+    assert.doesNotMatch(script("leetcode.js"), /chrome\.(?:windows|tabs\.(?!sendMessage))/);
+});
+
+test("an ambiguous network error during submission never repeats the write", async () => {
+    for (const submit of [new TypeError("failed"), new DOMException("timeout", "TimeoutError")]) {
+        const f = fixture({ submit });
+        await assert.rejects(f.run(), /before retrying/);
+        assert.equal(f.calls.length, 1);
+    }
+});
 
 test("a verdict after 20 seconds still succeeds with only one POST and a receipt", async () => {
     const f = fixture({ verdicts: [{ state: "PENDING" }, ...Array(15).fill({ state: "STARTED" }), accepted] });
@@ -162,11 +169,13 @@ test("a verdict after 20 seconds still succeeds with only one POST and a receipt
     const { path, options } = f.posts()[0];
     assert.equal(path, "/problems/maximum-number-of-balloons/submit/");
     assert.deepEqual(JSON.parse(options.body), { lang: "python3", typed_code: code, question_id: "1297" });
-    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.credentials, "include");
+    assert.equal(options.redirect, "manual");
+    assert.equal(f.receipts[0].id, 1);
+    assert.equal(f.receipts[0].requestId, "request");
     assert.equal(options.headers["X-CSRFToken"], "mock");
     assert.equal(f.receipts[0].submissionId, "42");
     assert.equal(f.calls.at(-1).path, "/submissions/detail/42/check/");
-    assert.deepEqual(f.removed, [2]);
 });
 
 test("missing metadata is looked up by slug, never by the display number", async () => {
@@ -200,7 +209,6 @@ test("rejections and malformed responses never cause polling or retries", async 
         const f = fixture({ submit });
         await assert.rejects(f.run(), expected);
         assert.equal(f.calls.length, 1);
-        assert.deepEqual(f.removed, [2]);
     }
 });
 
@@ -210,16 +218,14 @@ test("a timeout or failed check preserves the submission ID and never repeats th
         await assert.rejects(f.run(), /#42 was received/);
         assert.equal(f.posts().length, 1);
         assert.ok(f.calls.length <= 41);
-        assert.deepEqual(f.removed, [2]);
     }
 });
 
-test("a transient status failure retries only the check and keeps a reused tab open", async () => {
-    const f = fixture({ reuse: true, verdicts: [new Response("", { status: 503 }), accepted] });
+test("a transient status failure retries only the check without browser navigation", async () => {
+    const f = fixture({ verdicts: [new Response("", { status: 503 }), accepted] });
     assert.equal((await f.run()).result.status_msg, "Accepted");
     assert.equal(f.posts().length, 1);
     assert.equal(f.calls.length, 3);
-    assert.deepEqual(f.removed, []);
 });
 
 test("the worker only returns accepted slugs to the editor, and rejects unrelated origins", async () => {
@@ -249,4 +255,51 @@ test("the worker only returns accepted slugs to the editor, and rejects unrelate
     const result = await request("https://cod-play.tech");
     assert.deepEqual(structuredClone(result), { success: true, solved: [problem.titleSlug, "two-sum"] });
     assert.deepEqual(requests, [0, 1]);
+});
+
+test("two concurrent Codeforces lookups use their own response", async t => {
+    const listeners = new Set();
+    const sent = [];
+    const origin = "https://www.cod-play.tech";
+    globalThis.window = {
+        location: { origin },
+        addEventListener: (_, fn) => listeners.add(fn),
+        removeEventListener: (_, fn) => listeners.delete(fn),
+        postMessage: msg => sent.push(msg)
+    };
+    t.after(() => { delete globalThis.window; });
+    const first = fetchViaExtension("https://codeforces.com/contest/1/problem/A");
+    const second = fetchViaExtension("https://codeforces.com/blog/entry/123");
+    const reply = (i, html, from = origin) => listeners.forEach(fn => fn({
+        source: window, origin: from, data: {
+            type: "CODEPLAY_CF_HTML_RESULT", requestId: sent[i].requestId, payload: { success: true, html }
+        }
+    }));
+    reply(0, "wrong", "https://example.com");
+    reply(1, "editorial");
+    reply(0, "problem");
+    assert.deepEqual(await Promise.all([first, second]), ["problem", "editorial"]);
+    assert.equal(listeners.size, 0);
+});
+
+test("the editor bridge only sends the solution to the selected Helper after a click", () => {
+    const origin = "https://www.cod-play.tech";
+    let receive;
+    const sent = [];
+    const window = { location: { origin }, postMessage() {}, addEventListener: (_, fn) => { receive = fn; } };
+    const userActivation = { isActive: false };
+    vm.runInNewContext(script("content.js"), {
+        window, location: window.location, navigator: { userActivation },
+        chrome: { runtime: { id: "selected", onMessage: { addListener() {} }, sendMessage: msg => sent.push(msg) } }
+    });
+    const submit = helperId => receive({ source: window, origin,
+        data: { type: "CODEPLAY_SUBMIT_LEETCODE_BACKGROUND", requestId: "request", helperId, payload: solution } });
+    submit("selected");
+    userActivation.isActive = true;
+    submit("other");
+    assert.equal(sent.length, 0);
+    submit("selected");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].type, "SUBMIT_LEETCODE");
+    assert.equal(sent[0].payload.code, code);
 });

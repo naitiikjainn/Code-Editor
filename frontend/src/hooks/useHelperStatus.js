@@ -9,7 +9,7 @@ export function useHelperStatus() {
             const current = ++generation;
             const helper = await detectExtension();
             if (generation === current) {
-                setStatus(helper?.leetcode ? "ready" : helper ? "legacy" : "missing");
+                setStatus(helper?.backgroundSubmit ? "ready" : helper ? "legacy" : "missing");
             }
         };
         check();

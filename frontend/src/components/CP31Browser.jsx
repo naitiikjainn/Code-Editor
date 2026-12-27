@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import cpData from './cp31.json';
 import { ChevronDown, ChevronRight, CheckCircle, Circle, Play } from 'lucide-react';
 import { API_URL } from '../config';
+import { fetchViaExtension } from "../utils/extension";
 import { parseCodeforcesProblem } from "../utils/codeforces";
 
 const CP31Browser = ({ onOpenProblem, user }) => {
@@ -53,21 +54,6 @@ const CP31Browser = ({ onOpenProblem, user }) => {
 
         const finalize = () => setLoadingId(null);
 
-        const fetchViaExtension = () => {
-             return new Promise((resolve, reject) => {
-                 const handler = (event) => {
-                     if (event.data.type === "CODEPLAY_CF_HTML_RESULT") {
-                         window.removeEventListener("message", handler);
-                         if (event.data.payload.success) resolve(event.data.payload.html);
-                         else reject(event.data.payload.error);
-                     }
-                 };
-                 window.addEventListener("message", handler);
-                 window.postMessage({ type: "CODEPLAY_FETCH_CF_HTML", payload: { url: problemObj.url } }, "*");
-                 setTimeout(() => { window.removeEventListener("message", handler); reject("Timeout: Extension did not respond"); }, 30000);
-             });
-        };
-
         // STRATEGY: Backend (Cache) -> Extension -> Save to Cache
         try {
              // 1. Try Backend
@@ -88,8 +74,7 @@ const CP31Browser = ({ onOpenProblem, user }) => {
              
              // 2. Try Extension
              try {
-                const { parseCodeforcesProblem } = await import("../utils/codeforces"); // Dynamic import if needed or import at top
-                const html = await fetchViaExtension();
+                const html = await fetchViaExtension(problemObj.url);
                 const parsed = parseCodeforcesProblem(html, problem.contestId, problem.index);
                 
                 const fullProblem = { ...problemObj, ...parsed };

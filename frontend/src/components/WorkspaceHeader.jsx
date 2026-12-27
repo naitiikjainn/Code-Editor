@@ -232,7 +232,7 @@ export function WorkspaceHeader({
               }}>
                 <Puzzle size={15} style={{ color: "#fb923c", flexShrink: 0 }} />
                 <span style={{ color: "var(--text-muted)" }}>
-                  <strong style={{ color: "#fb923c" }}>CodePlay Helper</strong> didn’t answer. If installed, allow access to this site and reload. Direct LeetCode submissions need version 1.6+.
+                  <strong style={{ color: "#fb923c" }}>CodePlay Helper</strong> didn’t answer. If installed, allow access to this site and reload. Direct LeetCode submissions need version 1.7+.
                 </span>
                 <a
                   href={EXTENSION_URL}

@@ -184,8 +184,8 @@ const EXTENSION_URL = "https://chromewebstore.google.com/detail/codeplay-helper/
 const helperMessages = {
   checking: ["Checking CodePlay Helper…", "Checking for direct submission support in this tab."],
   ready: ["CodePlay Helper connected", "Direct LeetCode submissions are supported in this tab. Sign in to LeetCode in the same browser profile."],
-  legacy: ["Older CodePlay Helper detected", "For direct LeetCode submissions, update to 1.6 or later. You can also copy your solution and finish on LeetCode."],
-  missing: ["CodePlay Helper didn’t answer", "If it’s installed, check site access and reload this tab. Direct LeetCode submissions require version 1.6 or later."]
+  legacy: ["Older CodePlay Helper detected", "For direct LeetCode submissions, update to 1.7 or later. You can also copy your solution and finish on LeetCode."],
+  missing: ["CodePlay Helper didn’t answer", "If it’s installed, check site access and reload this tab. Direct LeetCode submissions require version 1.7 or later."]
 };
 
 const ExtensionBanner = () => {

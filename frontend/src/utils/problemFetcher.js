@@ -6,50 +6,13 @@
  * 
  * Strategy:
  * 1. Try Backend API (uses Redis/MongoDB cache + server scraper)
- * 2. Fallback to Chrome Extension (bypasses Cloudflare)
+ * 2. Request public content through CodePlay Helper
  * 3. Cache successful extension results back to server
  */
 
-import { detectExtension } from "./extension";
+import { detectExtension, fetchViaExtension } from "./extension";
 import { API_URL } from "../config";
 import { parseCodeforcesProblem, parseEditorial } from "./codeforces";
-
-// Retry configuration
-const RETRY_CONFIG = {
-    maxRetries: 2,
-    retryDelay: 1000,
-    extensionTimeout: 20000  // Increased from 10s to 20s
-};
-
-// Helper: Fetch via extension
-const fetchViaExtension = (url) => {
-    return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => {
-            window.removeEventListener("message", handler);
-            reject(new Error("Extension timeout - ensure CodePlay Helper is installed"));
-        }, RETRY_CONFIG.extensionTimeout);
-
-        const handler = (event) => {
-            if (event.source !== window) return;
-            if (event.data.type === "CODEPLAY_CF_HTML_RESULT") {
-                clearTimeout(timeout);
-                window.removeEventListener("message", handler);
-
-                if (event.data.payload.success) {
-                    resolve(event.data.payload.html);
-                } else {
-                    reject(new Error(event.data.payload.error || "Extension fetch failed"));
-                }
-            }
-        };
-
-        window.addEventListener("message", handler);
-        window.postMessage({
-            type: "CODEPLAY_FETCH_CF_HTML",
-            payload: { url }
-        }, "*");
-    });
-};
 
 // Helper: Cache to backend
 const cacheToBackend = async (problemId, data) => {

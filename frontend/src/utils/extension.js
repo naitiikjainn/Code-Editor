@@ -16,7 +16,7 @@ export function detectExtension(timeout = 2500) {
             if (event.source !== window || event.origin !== window.location.origin ||
                 event.data?.type !== "CODEPLAY_EXTENSION_READY") return;
             // An older store copy may answer before a newer local installation.
-            if (event.data.leetcode === true) finish(event.data);
+            if (event.data.backgroundSubmit === true) finish(event.data);
             else if (!legacy) {
                 legacy = event.data;
                 grace = setTimeout(() => finish(legacy), 200);
@@ -33,7 +33,7 @@ export function detectExtension(timeout = 2500) {
 export class HelperUnavailableError extends Error {
     constructor(installed) {
         super(installed
-            ? "An older CodePlay Helper answered. Direct LeetCode submissions require version 1.6 or later."
+            ? "An older CodePlay Helper answered. Background LeetCode submissions require version 1.7 or later."
             : "CodePlay Helper didn’t answer in this tab. Check its site access for " + window.location.hostname + " and reload the tab.");
         this.installed = installed;
     }
@@ -41,7 +41,7 @@ export class HelperUnavailableError extends Error {
 
 async function leetCodeRequest(type, payload, timeout, onSubmitted) {
     const helper = await detectExtension();
-    if (!helper?.leetcode) throw new HelperUnavailableError(Boolean(helper));
+    if (!helper?.leetcode || (type === "CODEPLAY_SUBMIT_LEETCODE_BACKGROUND" && !helper.backgroundSubmit)) throw new HelperUnavailableError(Boolean(helper));
 
     const requestId = crypto.randomUUID();
     return new Promise((resolve, reject) => {
@@ -66,12 +66,12 @@ async function leetCodeRequest(type, payload, timeout, onSubmitted) {
             reject(new Error("CodePlay Helper timed out. Check LeetCode submissions before retrying."));
         }, timeout);
         window.addEventListener("message", handler);
-        window.postMessage({ type, requestId, payload }, window.location.origin);
+        window.postMessage({ type, requestId, payload, helperId: helper.helperId }, window.location.origin);
     });
 }
 
 export const submitToLeetCode = (payload, onSubmitted) =>
-    leetCodeRequest("CODEPLAY_SUBMIT_LEETCODE", payload, 120000, onSubmitted);
+    leetCodeRequest("CODEPLAY_SUBMIT_LEETCODE_BACKGROUND", payload, 120000, onSubmitted);
 
 // The problem list and A2Z sheet may mount together. Share only the
 // in-flight request, never cache solved problems across account changes.
@@ -85,125 +85,42 @@ export function getLeetCodeSolved() {
     return solvedRequest;
 }
 
-// Submit to Codeforces via extension
-export const submitToCodeforces = (contestId, problemIndex, code, languageId) => {
+// Share the bridge so concurrent problem and editorial responses stay separate.
+function codeforcesRequest(type, replyType, payload, timeout = 10000) {
+    const requestId = crypto.randomUUID();
     return new Promise((resolve, reject) => {
-        const handler = (event) => {
-            if (event.data.type === "CODEPLAY_SUBMIT_RESULT") {
-                window.removeEventListener("message", handler);
-                clearTimeout(timeoutId);
-                
-                if (event.data.payload?.success) {
-                    resolve(event.data.payload);
-                } else {
-                    reject(new Error(event.data.payload?.error || "Submission failed"));
-                }
-            }
-        };
-        
-        window.addEventListener("message", handler);
-        
-        const timeoutId = setTimeout(() => {
+        const cleanup = () => {
+            clearTimeout(timer);
             window.removeEventListener("message", handler);
-            reject(new Error("Submission timeout. Make sure CodePlay extension is installed and enabled."));
-        }, 60000); // 60 second timeout for submission
-        
-        window.postMessage({
-            type: "CODEPLAY_SUBMIT_CODEFORCES",
-            payload: { contestId, problemIndex, code, languageId }
-        }, "*");
-    });
-};
-
-// Check Codeforces login status
-export const checkCodeforcesLogin = () => {
-    return new Promise((resolve, reject) => {
-        const handler = (event) => {
-            if (event.data.type === "CODEPLAY_CF_LOGIN_STATUS") {
-                window.removeEventListener("message", handler);
-                clearTimeout(timeoutId);
-                resolve(event.data.payload);
-            }
         };
-        
-        window.addEventListener("message", handler);
-        
-        const timeoutId = setTimeout(() => {
-            window.removeEventListener("message", handler);
-            reject(new Error("Login check timeout"));
-        }, 10000);
-        
-        window.postMessage({ type: "CODEPLAY_CHECK_CF_LOGIN" }, "*");
-    });
-};
-
-// Get Codeforces handle
-export const getCodeforcesHandle = () => {
-    return new Promise((resolve, reject) => {
-        const handler = (event) => {
-            if (event.source === window && event.origin === window.location.origin && event.data?.type === "CODEPLAY_CF_HANDLE_RESULT") {
-                window.removeEventListener("message", handler);
-                clearTimeout(timeoutId);
-                
-                if (event.data.payload?.success) {
-                    resolve(event.data.payload.handle);
-                } else {
-                    reject(new Error(event.data.payload?.error || "Could not get handle"));
-                }
-            }
+        const handler = event => {
+            if (event.source !== window || event.origin !== window.location.origin ||
+                event.data?.type !== replyType) return;
+            // The earlier store release did not echo request IDs.
+            if (event.data.requestId && event.data.requestId !== requestId) return;
+            cleanup();
+            const result = event.data.payload;
+            if (!result || result.success === false) reject(new Error(result?.error || "Codeforces request failed."));
+            else resolve(result);
         };
-        
+        const timer = setTimeout(() => {
+            cleanup();
+            reject(new Error("CodePlay Helper did not respond. Check the extension and refresh CodePlay."));
+        }, timeout);
         window.addEventListener("message", handler);
-        
-        const timeoutId = setTimeout(() => {
-            window.removeEventListener("message", handler);
-            reject(new Error("Handle fetch timeout"));
-        }, 10000);
-        
-        window.postMessage({ type: "CODEPLAY_FETCH_CF_HANDLE" }, "*");
+        window.postMessage({ type, requestId, payload }, window.location.origin);
     });
-};
+}
 
-export const fetchViaExtension = (url) => {
-    return new Promise((resolve, reject) => {
-        // We communicate with the Content Script via window.postMessage
-        // The Content Script then talks to the Background script.
+export const submitToCodeforces = (contestId, problemIndex, code, languageId) =>
+    codeforcesRequest("CODEPLAY_SUBMIT_CODEFORCES", "CODEPLAY_SUBMIT_RESULT",
+        { contestId, problemIndex, code, languageId }, 60000);
 
-        const handler = (event) => {
-            // Check for response from Content Script
-            if (event.data && event.data.type === "CODEPLAY_CF_HTML_RESULT") {
-                // Determine if this response corresponds to OUR request? 
-                // Currently the protocol is global, so we might receive responses for other inputs if concurrent.
-                // But for now, we assume sequential or we can check the URL if the response includes it.
-                // Looking at CP31Browser: it just checks the type.
+export const checkCodeforcesLogin = () =>
+    codeforcesRequest("CODEPLAY_CHECK_CF_LOGIN", "CODEPLAY_CF_LOGIN_STATUS");
 
-                // Ideally we should match an ID, but let's stick to the existing working pattern.
-                // Note: The screenshot error happened because we tried chrome.runtime. 
-                // Now we are safely using window events.
+export const getCodeforcesHandle = () =>
+    codeforcesRequest("CODEPLAY_FETCH_CF_HANDLE", "CODEPLAY_CF_HANDLE_RESULT").then(result => result.handle);
 
-                window.removeEventListener("message", handler);
-                clearTimeout(timeoutId);
-
-                if (event.data.payload && event.data.payload.success) {
-                    resolve(event.data.payload.html);
-                } else {
-                    reject(new Error(event.data.payload?.error || "Extension returned error"));
-                }
-            }
-        };
-
-        window.addEventListener("message", handler);
-
-        // Timeout safety
-        const timeoutId = setTimeout(() => {
-            window.removeEventListener("message", handler);
-            reject(new Error("Timeout: Extension did not respond. Make sure you are on a page where the extension is active (or localhost)."));
-        }, 10000);
-
-        // Send request to Content Script
-        window.postMessage({
-            type: "CODEPLAY_FETCH_CF_HTML",
-            payload: { url: url }
-        }, "*");
-    });
-};
+export const fetchViaExtension = url =>
+    codeforcesRequest("CODEPLAY_FETCH_CF_HTML", "CODEPLAY_CF_HTML_RESULT", { url }).then(result => result.html);
