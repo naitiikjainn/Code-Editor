@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { API_URL } from "../config";
@@ -221,7 +221,7 @@ export default function UserProfilePage() {
       const res = await fetch(`${API_URL}/api/submissions/${subId}`, { headers });
       if (!res.ok) throw new Error("Not available");
       setViewSubmission(await res.json());
-    } catch (e) { alert("This submission is not publicly available."); }
+    } catch { alert("This submission is not publicly available."); }
   };
 
   const copyProfileLink = () => {

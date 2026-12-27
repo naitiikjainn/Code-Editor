@@ -110,13 +110,12 @@ export const useThrottle = (callback, delay = 100) => {
  * @returns Previous value
  */
 export const usePrevious = (value) => {
-    const ref = useRef();
-    
-    useEffect(() => {
-        ref.current = value;
-    }, [value]);
-    
-    return ref.current;
+    const [history, setHistory] = useState({ current: value, previous: undefined });
+    if (!Object.is(value, history.current)) {
+        setHistory({ current: value, previous: history.current });
+        return history.current;
+    }
+    return history.previous;
 };
 
 /**

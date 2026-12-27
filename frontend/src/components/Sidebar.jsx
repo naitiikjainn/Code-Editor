@@ -51,7 +51,7 @@ const A2ZLogo = ({ active }) => (
   </svg>
 );
 
-const Sidebar = ({ activeTab, setActiveTab, onToggle, isOpen }) => {
+const Sidebar = ({ activeTab, setActiveTab, isOpen }) => {
   
   const renderIcon = (id, Icon, label, color = "var(--accent-primary)") => {
     const isActive = activeTab === id && isOpen;

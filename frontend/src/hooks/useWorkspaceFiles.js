@@ -24,58 +24,62 @@ export function useWorkspaceFiles({ id, user, socket, accessStatus, isHost, host
         }
     }, [activeFile]);
 
-    // Fetch Files
-    const fetchFiles = async () => {
+    // Cancel stale room requests and never replace a file selected during a request.
+    const activeFileRef = useRef(activeFile);
+    useEffect(() => { activeFileRef.current = activeFile; }, [activeFile]);
+
+    useEffect(() => {
         if (!user || accessStatus !== "granted") return;
+        const controller = new AbortController();
+        const fetchFiles = async () => {
 
-        try {
-            const token = localStorage.getItem("codeplay_token");
-            const fileOwner = isHost ? null : hostUserId;
-            const url = fileOwner ? `${API_URL}/api/files?hostId=${fileOwner}` : `${API_URL}/api/files`;
+            try {
+                const token = localStorage.getItem("codeplay_token");
+                const fileOwner = isHost ? null : hostUserId;
+                const url = fileOwner ? `${API_URL}/api/files?hostId=${fileOwner}` : `${API_URL}/api/files`;
 
-            console.log(`[Files] Fetching files - isHost: ${isHost}, from: ${fileOwner || 'self'}`);
+                console.log(`[Files] Fetching files - isHost: ${isHost}, from: ${fileOwner || 'self'}`);
 
-            const res = await fetch(url, { headers: { "Authorization": `Bearer ${token}` } });
-            const data = await res.json();
+                const res = await fetch(url, { signal: controller.signal, headers: { "Authorization": `Bearer ${token}` } });
+                const data = await res.json();
 
-            if (!res.ok || !Array.isArray(data)) {
-                throw new Error("Unable to load workspace files (" + res.status + ").");
-            }
-            setFiles(data);
+                if (controller.signal.aborted) return;
+                if (!res.ok || !Array.isArray(data)) {
+                    throw new Error("Unable to load workspace files (" + res.status + ").");
+                }
+                setFiles(data);
 
-            // Restore active file
-            if (!activeFile) {
-                const lastId = localStorage.getItem("activeFileId");
-                const savedPreview = localStorage.getItem("activePreviewFile");
+                // Restore active file
+                if (!activeFileRef.current) {
+                    const lastId = localStorage.getItem("activeFileId");
+                    const savedPreview = localStorage.getItem("activePreviewFile");
 
-                if (lastId && lastId.startsWith("preview-") && savedPreview) {
-                    try {
-                        const pf = JSON.parse(savedPreview);
-                        setActiveFile(pf);
-                    } catch { localStorage.removeItem("activePreviewFile"); }
-                } else if (lastId) {
-                    const found = data.find(f => f._id === lastId);
-                    if (found) {
-                        setActiveFile(found);
-                        setActiveCode(found.content || "");
+                    if (lastId && lastId.startsWith("preview-") && savedPreview) {
+                        try {
+                            const pf = JSON.parse(savedPreview);
+                            setActiveFile(pf);
+                        } catch { localStorage.removeItem("activePreviewFile"); }
+                    } else if (lastId) {
+                        const found = data.find(f => f._id === lastId);
+                        if (found) {
+                            setActiveFile(found);
+                            setActiveCode(found.content || "");
+                        } else if (data.length > 0) {
+                            setActiveFile(data[0]);
+                            setActiveCode(data[0].content || "");
+                        }
                     } else if (data.length > 0) {
                         setActiveFile(data[0]);
                         setActiveCode(data[0].content || "");
                     }
-                } else if (data.length > 0) {
-                    setActiveFile(data[0]);
-                    setActiveCode(data[0].content || "");
                 }
+            } catch (err) {
+                if (!controller.signal.aborted) console.error("Failed to fetch files", err);
             }
-        } catch (err) { console.error("Failed to fetch files", err); }
-    };
-
-    // Fetch on access granted / host change
-    useEffect(() => {
-        if (accessStatus === "granted") {
-            fetchFiles();
-        }
-    }, [user, accessStatus, hostUserId]);
+        };
+        fetchFiles();
+        return () => controller.abort();
+    }, [user, accessStatus, hostUserId, isHost, id]);
 
     // Local Storage Backup
     useEffect(() => {

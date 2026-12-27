@@ -40,14 +40,8 @@ export function useWorkspaceSocket({ id, user, authLoading, setAuthModalOpen, se
         if (!id || authLoading) return;
 
         if (!user) {
-            setAccessStatus("login_required");
-            setWaitMessage("Please sign in to join this room.");
             setAuthModalOpen(true);
             return;
-        }
-
-        if (accessStatus === "login_required") {
-            setAccessStatus("loading");
         }
 
         const joinRoom = () => {
@@ -55,7 +49,8 @@ export function useWorkspaceSocket({ id, user, authLoading, setAuthModalOpen, se
             socket.emit("join_room", { roomId: id, username: user.username, userId: user.id });
         };
 
-        joinRoom();
+        // A disconnected socket will join on connect. Do not queue a second join.
+        if (socket.connected) joinRoom();
         socket.on("connect", joinRoom);
 
         // Room state
@@ -150,7 +145,7 @@ export function useWorkspaceSocket({ id, user, authLoading, setAuthModalOpen, se
             socket.off("user_left");
             socket.off("left_room");
         };
-    }, [user, id, navigate, authLoading, accessStatus]);
+    }, [user, id, navigate, authLoading, socket, setAuthModalOpen, setLogs]);
 
     const handleGrant = useCallback((socketId) => {
         socket.emit("grant_access", { socketId });
@@ -167,11 +162,12 @@ export function useWorkspaceSocket({ id, user, authLoading, setAuthModalOpen, se
         socket.emit("leave_room");
     }, [socket]);
 
+    const needsLogin = !authLoading && !user;
     return {
         socket,
-        accessStatus,
+        accessStatus: needsLogin ? "login_required" : accessStatus,
         setAccessStatus,
-        waitMessage,
+        waitMessage: needsLogin && accessStatus !== "login_required" ? "Please sign in to join this room." : waitMessage,
         setWaitMessage,
         activeUsers,
         pendingGuests,

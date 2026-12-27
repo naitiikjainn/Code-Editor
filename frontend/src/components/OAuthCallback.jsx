@@ -7,56 +7,43 @@ export default function OAuthCallback() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { handleOAuthCallback } = useAuth();
-  const [status, setStatus] = useState("processing"); // processing, success, error
-  const [message, setMessage] = useState("Processing login...");
+  const token = searchParams.get("token");
+  const refreshToken = searchParams.get("refresh");
+  const providerError = searchParams.get("error");
+  const [result, setResult] = useState(null);
+  const errors = {
+    no_code: "Authorization was cancelled or failed.",
+    no_email: "Could not get email from provider. Please try again.",
+    token_exchange_failed: "Failed to complete authentication. Please try again.",
+    server_error: "Server error occurred. Please try again later.",
+    access_denied: "Access was denied. Please try again."
+  };
+  const invalid = providerError || !token || !refreshToken;
+  const status = invalid ? "error" : result?.status || "processing";
+  const message = invalid
+    ? (Object.hasOwn(errors, providerError) ? errors[providerError] : "Invalid callback. Please try signing in again.")
+    : result?.message || "Processing login...";
 
   useEffect(() => {
-    const token = searchParams.get("token");
-    const refreshToken = searchParams.get("refresh");
-    const error = searchParams.get("error");
-
-    if (error) {
-      setStatus("error");
-      const errorMessages = {
-        no_code: "Authorization was cancelled or failed.",
-        no_email: "Could not get email from provider. Please try again.",
-        token_exchange_failed: "Failed to complete authentication. Please try again.",
-        server_error: "Server error occurred. Please try again later.",
-        access_denied: "Access was denied. Please try again."
-      };
-      setMessage(errorMessages[error] || `Authentication failed: ${error}`);
-      return;
-    }
-
-    if (token && refreshToken) {
-      setStatus("success");
-      setMessage("Login successful! Redirecting...");
-      
-      // Save tokens, fetch user data, then redirect when ready
-      const processOAuth = async () => {
-        try {
-          await handleOAuthCallback(token, refreshToken);
-        } catch (err) {
-          console.error("OAuth processing failed:", err);
-          setStatus("error");
-          setMessage("Login succeeded but failed to load user data. Please try again.");
-          return;
-        }
-        
-        // Small delay for visual feedback, then redirect
-        setTimeout(() => {
-          const returnTo = localStorage.getItem("codeplay_return_to") || "/";
-          localStorage.removeItem("codeplay_return_to");
-          navigate(returnTo, { replace: true });
-        }, 500);
-      };
-      
-      processOAuth();
-    } else {
-      setStatus("error");
-      setMessage("Invalid callback. Missing authentication data.");
-    }
-  }, [searchParams, navigate, handleOAuthCallback]);
+    if (invalid) return;
+    let cancelled = false;
+    let redirect;
+    handleOAuthCallback(token, refreshToken).then(() => {
+      if (cancelled) return;
+      setResult({ status: "success", message: "Login successful! Redirecting..." });
+      redirect = setTimeout(() => {
+        const path = localStorage.getItem("codeplay_return_to") || "/";
+        localStorage.removeItem("codeplay_return_to");
+        navigate(/^\/(?![/\\])/.test(path) ? path : "/", { replace: true });
+      }, 500);
+    }).catch(() => {
+      if (!cancelled) setResult({ status: "error", message: "Could not load your profile. Please sign in again." });
+    });
+    return () => {
+      cancelled = true;
+      clearTimeout(redirect);
+    };
+  }, [invalid, token, refreshToken, navigate, handleOAuthCallback]);
 
   return (
     <div style={{

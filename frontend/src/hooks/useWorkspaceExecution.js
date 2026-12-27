@@ -36,7 +36,7 @@ export function useWorkspaceExecution({ user, activeFile, activeCodeRef, rightPa
     });
 
     // Auto-Runner Injection
-    const getCodeWithRunner = () => {
+    const getCodeWithRunner = useCallback(() => {
         let codeToRun = activeCodeRef.current;
         if (!activeFile) return codeToRun;
 
@@ -53,7 +53,7 @@ export function useWorkspaceExecution({ user, activeFile, activeCodeRef, rightPa
             else setLogs?.(prev => [...prev, { type: "warning", message: "Warning: Problem description (Right Panel) is closed. Auto-runner might fail." }]);
         }
         return codeToRun;
-    };
+    }, [activeCodeRef, activeFile, rightPanel, setLogs]);
 
     const handleRun = useCallback(async () => {
         if (!user) { setAuthModalOpen(true); return; }
@@ -129,7 +129,7 @@ export function useWorkspaceExecution({ user, activeFile, activeCodeRef, rightPa
             setIsRunning(false);
             abortControllerRef.current = null;
         }
-    }, [user, activeFile, id, rightPanel, input, socket, setLogs, setConsoleOpen, setAuthModalOpen, activeCodeRef]);
+    }, [user, activeFile, id, input, socket, setLogs, setConsoleOpen, setAuthModalOpen, getCodeWithRunner]);
 
     const runTests = useCallback(async () => {
         if (!activeFile) return;
@@ -214,7 +214,7 @@ export function useWorkspaceExecution({ user, activeFile, activeCodeRef, rightPa
         setIsRunningTests(false);
         abortControllerRef.current = null;
 
-    }, [user, activeFile, testCases, setAuthModalOpen, activeCodeRef, rightPanel]);
+    }, [user, activeFile, testCases, setAuthModalOpen, getCodeWithRunner]);
 
     return {
         isRunning,

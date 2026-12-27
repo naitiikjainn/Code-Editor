@@ -1,10 +1,3 @@
-
-// Helper to clean Codeforces HTML inputs (Legacy - unused in main path but kept)
-const cleanCFText = (html) => {
-    if (!html) return "";
-    return html.replace(/<br[^>]*>/gi, "\n").replace(/<[^>]*>/g, "").trim();
-};
-
 const sanitizeProblemHtml = (html) => {
     if (!html) return html;
     return html

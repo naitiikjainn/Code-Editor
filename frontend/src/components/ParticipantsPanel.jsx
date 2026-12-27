@@ -4,7 +4,6 @@ import { Crown, User, LogOut, WifiOff, Wifi } from "lucide-react";
 const ParticipantsPanel = memo(function ParticipantsPanel({ 
     users, 
     hostOnline = true, 
-    isReadOnly = false, 
     onLeaveRoom,
     currentUsername 
 }) {

@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 
-const HighlightedTextarea = ({ value, onChange, language = "text", placeholder, style }) => {
+const HighlightedTextarea = ({ value, onChange, placeholder, style }) => {
     const textareaRef = useRef(null);
 
     return (

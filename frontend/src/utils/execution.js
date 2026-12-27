@@ -4,7 +4,7 @@
  * Simulates basic Node.js environment (readline, console).
  */
 export const executeCode = (code, stdin = "", timeoutMs = 3000) => {
-    return new Promise((resolve, reject) => {
+    return new Promise(resolve => {
         // Create the worker script as a Blob
         const workerScript = `
             self.onmessage = function(e) {

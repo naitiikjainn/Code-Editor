@@ -1,13 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Save, KeyRound, ChevronRight, FileCode, ChevronLeft } from "lucide-react";
 
 export default function SettingsPanel() {
   const [view, setView] = useState("menu"); // "menu" or "template"
-  const [cppTemplate, setCppTemplate] = useState("");
-
-  useEffect(() => {
-    setCppTemplate(localStorage.getItem("user_cpp_template") || "");
-  }, []);
+  const [cppTemplate, setCppTemplate] = useState(() => localStorage.getItem("user_cpp_template") || "");
 
   const handleSave = () => {
     localStorage.setItem("user_cpp_template", cppTemplate);

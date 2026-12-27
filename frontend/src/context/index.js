@@ -1,7 +1,8 @@
 // Export all contexts from a central location
 
-export { 
-    AppProvider,
+export { AppProvider } from './AppContext';
+export { useAuth } from './AuthContext';
+export {
     useAppState,
     useAppDispatch,
     useAppActions,
@@ -12,8 +13,8 @@ export {
     useActiveRoom,
     useNotifications,
     usePreferences,
-    useAuth,
+    useAppAuth,
     useThemeManager,
     useNotificationManager,
     ActionTypes,
-} from './AppContext';
+} from './appState';

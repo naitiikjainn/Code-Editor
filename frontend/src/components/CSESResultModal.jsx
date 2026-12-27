@@ -28,14 +28,14 @@ const LANG_MAP = {
 
 let MonacoEditor = null;
 
-export default function CSESResultModal({ isOpen, onClose, submission, submissionId, problemId, user }) {
+export default function CSESResultModal({ isOpen, onClose, submission, submissionId, problemId }) {
     const [activeSubmission, setActiveSubmission] = useState(null);
     const [selectedTest, setSelectedTest] = useState(null);
     const [pastSubmissions, setPastSubmissions] = useState([]);
     const [loadingSubmission, setLoadingSubmission] = useState(false);
     const [loadingHistory, setLoadingHistory] = useState(false);
     const [activeTab, setActiveTab] = useState("results"); // "results" | "code"
-    const [editorLoaded, setEditorLoaded] = useState(false);
+    const [, setEditorLoaded] = useState(false);
     const fetchIdRef = useRef(0);
 
     // Lazy load Monaco Editor

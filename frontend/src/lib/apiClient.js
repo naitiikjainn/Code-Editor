@@ -2,7 +2,8 @@
  * API Client - Centralized HTTP client with retry, timeout, and error handling
  */
 
-const API_BASE_URL = import.meta.env.VITE_BACKEND_URL || '/api';
+import { API_URL } from '../config';
+const API_BASE_URL = API_URL.replace(/\/$/, '') + '/api';
 
 // Request timeout in milliseconds
 const DEFAULT_TIMEOUT = 30000;
@@ -44,21 +45,22 @@ const createTimeoutController = (timeout) => {
  * Get authentication token
  */
 const getAuthToken = () => {
-    return localStorage.getItem('token');
+    return localStorage.getItem('codeplay_token');
 };
 
 /**
  * Build URL with query parameters
  */
 const buildUrl = (endpoint, params = {}) => {
-    const url = new URL(endpoint, window.location.origin);
-    
     // If it's a relative URL, prepend the base
     const fullUrl = endpoint.startsWith('http') 
         ? endpoint 
         : `${API_BASE_URL}${endpoint}`;
     
     const urlObj = new URL(fullUrl, window.location.origin);
+    if (urlObj.origin !== new URL(API_BASE_URL, window.location.origin).origin) {
+        throw new TypeError('Unexpected API origin');
+    }
     
     Object.entries(params).forEach(([key, value]) => {
         if (value !== undefined && value !== null && value !== '') {
@@ -78,6 +80,8 @@ const fetchWithRetry = async (url, options = {}, retries = 0) => {
         ...fetchOptions
     } = options;
 
+    // Lost responses to writes are ambiguous. Retrying them can create duplicates.
+    const canRetry = ["GET", "HEAD"].includes((options.method || "GET").toUpperCase()) && retries < RETRY_CONFIG.maxRetries;
     const { controller, timeoutId } = createTimeoutController(timeout);
 
     try {
@@ -89,7 +93,7 @@ const fetchWithRetry = async (url, options = {}, retries = 0) => {
         clearTimeout(timeoutId);
 
         // Handle retry for specific status codes
-        if (RETRY_CONFIG.retryStatusCodes.includes(response.status) && retries < RETRY_CONFIG.maxRetries) {
+        if (RETRY_CONFIG.retryStatusCodes.includes(response.status) && canRetry) {
             const delay = RETRY_CONFIG.retryDelay * Math.pow(2, retries); // Exponential backoff
             await sleep(delay);
             return fetchWithRetry(url, options, retries + 1);
@@ -119,7 +123,7 @@ const fetchWithRetry = async (url, options = {}, retries = 0) => {
         }
 
         // Retry on network errors
-        if (error.name === 'TypeError' && retries < RETRY_CONFIG.maxRetries) {
+        if (error.name === 'TypeError' && canRetry) {
             const delay = RETRY_CONFIG.retryDelay * Math.pow(2, retries);
             await sleep(delay);
             return fetchWithRetry(url, options, retries + 1);
@@ -141,13 +145,13 @@ export const apiClient = {
         const token = getAuthToken();
 
         const response = await fetchWithRetry(url, {
+            ...options,
             method: 'GET',
             headers: {
                 'Content-Type': 'application/json',
                 ...(token && { Authorization: `Bearer ${token}` }),
                 ...options.headers,
             },
-            ...options,
         });
 
         // Check if response is JSON
@@ -166,6 +170,7 @@ export const apiClient = {
         const token = getAuthToken();
 
         const response = await fetchWithRetry(url, {
+            ...options,
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -173,7 +178,6 @@ export const apiClient = {
                 ...options.headers,
             },
             body: JSON.stringify(data),
-            ...options,
         });
 
         const contentType = response.headers.get('content-type');
@@ -191,6 +195,7 @@ export const apiClient = {
         const token = getAuthToken();
 
         const response = await fetchWithRetry(url, {
+            ...options,
             method: 'PUT',
             headers: {
                 'Content-Type': 'application/json',
@@ -198,7 +203,6 @@ export const apiClient = {
                 ...options.headers,
             },
             body: JSON.stringify(data),
-            ...options,
         });
 
         const contentType = response.headers.get('content-type');
@@ -216,6 +220,7 @@ export const apiClient = {
         const token = getAuthToken();
 
         const response = await fetchWithRetry(url, {
+            ...options,
             method: 'PATCH',
             headers: {
                 'Content-Type': 'application/json',
@@ -223,7 +228,6 @@ export const apiClient = {
                 ...options.headers,
             },
             body: JSON.stringify(data),
-            ...options,
         });
 
         const contentType = response.headers.get('content-type');
@@ -241,13 +245,13 @@ export const apiClient = {
         const token = getAuthToken();
 
         const response = await fetchWithRetry(url, {
+            ...options,
             method: 'DELETE',
             headers: {
                 'Content-Type': 'application/json',
                 ...(token && { Authorization: `Bearer ${token}` }),
                 ...options.headers,
             },
-            ...options,
         });
 
         const contentType = response.headers.get('content-type');
@@ -265,6 +269,7 @@ export const apiClient = {
         const token = getAuthToken();
 
         const response = await fetchWithRetry(url, {
+            ...options,
             method: 'POST',
             headers: {
                 ...(token && { Authorization: `Bearer ${token}` }),
@@ -272,7 +277,6 @@ export const apiClient = {
                 ...options.headers,
             },
             body: formData,
-            ...options,
         });
 
         const contentType = response.headers.get('content-type');
@@ -290,6 +294,7 @@ export const apiClient = {
         const token = getAuthToken();
 
         const response = await fetch(url, {
+            ...options,
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -343,16 +348,16 @@ export const api = {
     auth: {
         login: (credentials) => apiClient.post('/auth/login', credentials),
         register: (data) => apiClient.post('/auth/register', data),
-        profile: () => apiClient.get('/auth/profile'),
-        updateProfile: (data) => apiClient.put('/auth/profile', data),
+        profile: () => apiClient.get('/profile/me'),
+        updateProfile: (data) => apiClient.put('/profile', data),
     },
 
     // Problems
     problems: {
-        getCf: (contestId, problemId) => apiClient.get(`/problems/cf/${contestId}/${problemId}`),
-        getLc: (slug) => apiClient.get(`/problems/lc/${slug}`),
-        lcList: (params) => apiClient.get('/leetcode/problems', params),
-        lcTags: () => apiClient.get('/leetcode/tags'),
+        getCf: (contestId, problemId) => apiClient.get(`/problems/codeforces/${contestId}/${problemId}`),
+        getLc: (slug) => apiClient.get(`/problems/leetcode/${slug}`),
+        lcList: (params) => apiClient.get('/problems/leetcode/list', params),
+        lcTags: () => apiClient.get('/problems/leetcode/tags'),
     },
 
     // Files
@@ -368,7 +373,7 @@ export const api = {
     rooms: {
         list: () => apiClient.get('/rooms'),
         get: (id) => apiClient.get(`/rooms/${id}`),
-        create: (data) => apiClient.post('/rooms', data),
+        create: (data) => apiClient.post('/rooms/create', data),
         join: (id) => apiClient.post(`/rooms/${id}/join`),
         leave: (id) => apiClient.post(`/rooms/${id}/leave`),
     },
@@ -376,21 +381,25 @@ export const api = {
     // Code execution
     code: {
         submit: (data) => apiClient.post('/code/submit', data),
-        run: (data) => apiClient.post('/code/run', data),
+        run: (data) => apiClient.post('/code/execute', data),
     },
 
     // AI
     ai: {
-        chat: (data, onChunk) => apiClient.stream('/ai/chat', data, onChunk),
-        analyze: (data) => apiClient.post('/ai/analyze', data),
+        chat: async (data, onChunk) => {
+            const response = await apiClient.post('/ai/assist', data);
+            onChunk?.(response.result);
+            return response;
+        },
+        analyze: (data) => apiClient.post('/ai/assist', data),
     },
 
     // External profiles
     external: {
-        codeforces: (handle) => apiClient.get(`/profile/codeforces/${handle}`),
-        codeforcesRating: (handle) => apiClient.get(`/profile/codeforces/${handle}/rating`),
-        leetcode: (username) => apiClient.get(`/profile/leetcode/${username}`),
-        codechef: (username) => apiClient.get(`/profile/codechef/${username}`),
+        codeforces: (handle) => apiClient.get(`/proxy/codeforces/user/info/${handle}`),
+        codeforcesRating: (handle) => apiClient.get(`/proxy/codeforces/user/rating/${handle}`),
+        leetcode: (username) => apiClient.get(`/proxy/leetcode/${username}`),
+        codechef: (username) => apiClient.get(`/proxy/codechef/${username}`),
     },
 
     // Submissions

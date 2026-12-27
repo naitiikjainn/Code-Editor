@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { API_URL } from "../config";
 import { Code2, Lock, ArrowRight } from "lucide-react";

@@ -7,20 +7,22 @@ export { apiClient, api, ApiError } from './apiClient';
 export { 
     queryClient, 
     queryKeys, 
-    invalidateQueries, 
-    prefetchQuery,
-    prefetchProblems,
-    prefetchUserData,
+    invalidateProblems,
+    invalidateUser,
+    invalidateRooms,
+    prefetchProblem,
 } from './queryClient';
 
 // Lazy loading utilities
 export {
     lazyWithRetry,
+    preloadComponent,
+    usePreload,
+} from './lazyHelpers';
+export {
     DefaultLoadingFallback,
     SkeletonLoader,
     LazyErrorBoundary,
     LazyComponent,
-    preloadComponent,
-    usePreload,
     PreloadOnVisible,
 } from './lazyLoad';

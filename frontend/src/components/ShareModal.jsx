@@ -1,19 +1,22 @@
 import React, { useState, useEffect, useRef } from "react";
 
 export default function ShareModal({ isOpen, onClose, url }) {
+  return isOpen ? <ShareLink key={url} onClose={onClose} url={url} /> : null;
+}
+
+function ShareLink({ onClose, url }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef(null);
 
-  // Reset "Copied" state when modal opens/closes and cleanup timer
-  useEffect(() => {
-    if (isOpen) setCopied(false);
-    return () => { if (timerRef.current) clearTimeout(timerRef.current); };
-  }, [isOpen]);
+  useEffect(() => () => clearTimeout(timerRef.current), []);
 
-  if (!isOpen) return null;
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(url);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      alert("Could not copy the link. Select it and copy it manually.");
+      return;
+    }
     setCopied(true);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => setCopied(false), 2000);

@@ -1,11 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryClient';
 
-const API_BASE = import.meta.env.VITE_API_URL || '';
+import { API_URL as API_BASE } from '../config';
 
 // Helper for API calls with error handling
 const fetchApi = async (url, options = {}) => {
-    const token = localStorage.getItem('token');
+    const token = localStorage.getItem('codeplay_token');
     
     const response = await fetch(`${API_BASE}${url}`, {
         ...options,
@@ -26,13 +26,19 @@ const fetchApi = async (url, options = {}) => {
 
 // ========== PROBLEM HOOKS ==========
 
+const codeforcesPath = id => {
+    const match = String(id).match(/^(\d+)\/?([a-z][a-z0-9]*)$/i);
+    if (!match) throw new Error('Invalid Codeforces problem ID');
+    return '/api/problems/codeforces/' + match[1] + '/' + match[2];
+};
+
 /**
  * Fetch Codeforces problem
  */
 export const useCodeforcesProblem = (problemId, options = {}) => {
     return useQuery({
         queryKey: queryKeys.problems.codeforces(problemId),
-        queryFn: () => fetchApi(`/api/problems/codeforces/${problemId}`),
+        queryFn: () => fetchApi(codeforcesPath(problemId)),
         enabled: !!problemId,
         staleTime: 10 * 60 * 1000, // 10 minutes
         ...options,
@@ -207,7 +213,7 @@ export const useSubmitCode = () => {
             method: 'POST',
             body: JSON.stringify(data),
         }),
-        onSuccess: (_, variables) => {
+        onSuccess: () => {
             // Invalidate user submissions cache
             queryClient.invalidateQueries({ 
                 queryKey: ['user', 'submissions'] 
@@ -253,7 +259,7 @@ export const useDeleteFile = () => {
  */
 export const useAiChat = () => {
     return useMutation({
-        mutationFn: (data) => fetchApi('/api/ai/chat', {
+        mutationFn: (data) => fetchApi('/api/ai/assist', {
             method: 'POST',
             body: JSON.stringify(data),
         }),
@@ -275,7 +281,7 @@ export const usePrefetchProblem = () => {
         
         const url = platform === 'leetcode'
             ? `/api/problems/leetcode/${id}`
-            : `/api/problems/codeforces/${id}`;
+            : codeforcesPath(id);
         
         queryClient.prefetchQuery({
             queryKey,

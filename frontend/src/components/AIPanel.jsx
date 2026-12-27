@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 
 // Session key for chat history
 const CHAT_HISTORY_KEY = "gemini_chat_history";
 
 // Moved OUTSIDE component to prevent re-creation each render
-const CodeBlock = ({ node, inline, className, children, ...props }) => {
+const CodeBlock = ({ inline, className, children }) => {
   const match = /language-(\w+)/.exec(className || "");
   const codeString = String(children).replace(/\n$/, "");
 
@@ -35,7 +35,7 @@ const CodeBlock = ({ node, inline, className, children, ...props }) => {
   }
 
   return (
-    <code className={className} style={{ background: "rgba(255,255,255,0.08)", padding: "2px 6px", borderRadius: "4px", color: "#e8b4b8", fontSize: "0.9em" }} {...props}>
+    <code className={className} style={{ background: "rgba(255,255,255,0.08)", padding: "2px 6px", borderRadius: "4px", color: "#e8b4b8", fontSize: "0.9em" }}>
       {children}
     </code>
   );

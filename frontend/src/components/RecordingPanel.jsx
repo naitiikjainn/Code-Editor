@@ -89,7 +89,6 @@ const ctrlBtn = {
 const RecordingPreview = memo(function RecordingPreview({ blob, isOpen, onClose, onDownload, onDiscard, duration, isRecording }) {
   const videoRef = useRef(null);
   const durationFixRef = useRef(false);
-  const [videoUrl, setVideoUrl] = useState(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -100,16 +99,16 @@ const RecordingPreview = memo(function RecordingPreview({ blob, isOpen, onClose,
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
 
   useEffect(() => {
-    if (blob) {
-      const url = URL.createObjectURL(blob);
-      setVideoUrl(url);
-      setIsLoaded(false); setCurrentTime(0); setVideoDuration(0); setIsPlaying(false);
-      durationFixRef.current = false;
-      return () => { URL.revokeObjectURL(url); setVideoUrl(null); };
-    }
-  }, [blob]);
-
-  useEffect(() => { if (videoUrl && videoRef.current) videoRef.current.load(); }, [videoUrl]);
+    const video = videoRef.current;
+    if (!video || !blob || !isOpen || isRecording) return;
+    const url = URL.createObjectURL(blob);
+    durationFixRef.current = false;
+    video.src = url;
+    return () => {
+      video.removeAttribute("src");
+      URL.revokeObjectURL(url);
+    };
+  }, [blob, isOpen, isRecording]);
 
   const handleTimeUpdate = () => {
     if (!videoRef.current) return;
@@ -212,19 +211,15 @@ const RecordingPreview = memo(function RecordingPreview({ blob, isOpen, onClose,
         <div style={{ padding: "20px 24px" }}>
           <div style={{ borderRadius: "16px", overflow: "hidden", background: "#000", boxShadow: "0 12px 40px rgba(0,0,0,0.4)", position: "relative", minHeight: "300px" }}
             onMouseEnter={() => setIsHovering(true)} onMouseLeave={() => setIsHovering(false)}>
-            {videoUrl ? (
-              <video ref={videoRef} src={videoUrl} preload="auto" playsInline
+              <video ref={videoRef} preload="auto" playsInline
+                onLoadStart={() => { setIsLoaded(false); setCurrentTime(0); setVideoDuration(0); setIsPlaying(false); }}
                 style={{ width: "100%", display: "block", maxHeight: "480px", minHeight: "300px", cursor: "pointer", objectFit: "contain", background: "#000" }}
                 onClick={togglePlay} onTimeUpdate={handleTimeUpdate} onLoadedMetadata={handleLoadedMetadata}
                 onLoadedData={() => { if (videoRef.current) { const d = videoRef.current.duration; if (isFinite(d) && d > 0) { setVideoDuration(d); setIsLoaded(true); } } }}
                 onCanPlay={() => setIsLoaded(true)}
                 onDurationChange={() => { if (videoRef.current) { const d = videoRef.current.duration; if (isFinite(d) && d > 0) setVideoDuration(d); } }}
                 onSeeked={handleSeeked} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onEnded={() => setIsPlaying(false)} />
-            ) : (
-              <div style={{ minHeight: "300px", display: "flex", alignItems: "center", justifyContent: "center", color: "#666" }}>Loading video...</div>
-            )}
-            
-            {videoUrl && !isLoaded && (
+            {!isLoaded && (
               <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.5)" }}>
                 <div style={{ color: "#fff", fontSize: "14px" }}>Loading...</div>
               </div>
@@ -333,7 +328,7 @@ const ToggleSwitch = ({ enabled, onChange, color = "#8b5cf6" }) => (
 
 // Settings dropdown
 const SettingsDropdown = memo(function SettingsDropdown({
-  isOpen, onClose, quality, setQuality, captureMode, setCaptureMode,
+  isOpen, quality, setQuality, captureMode, setCaptureMode,
   includeAudio, setIncludeAudio, includeSystemAudio, setIncludeSystemAudio,
   includeWebcam, setIncludeWebcam, webcamEnabled, toggleWebcam,
   webcamPosition, setWebcamPosition, webcamStream, webcamPreviewRef
@@ -483,11 +478,10 @@ const SettingsDropdown = memo(function SettingsDropdown({
 
 // Main Recording Panel
 const RecordingPanel = memo(function RecordingPanel({ 
-  onClose, isRecording, isPaused, formattedTime, recordedBlob, recordingError,
-  audioLevel, isPreviewOpen, countdownActive, countdown,
+  onClose, isRecording, isPaused, formattedTime, recordingError,
+  audioLevel,
   webcamEnabled, webcamStream, webcamPosition,
   startRecording, pauseRecording, resumeRecording, stopRecording,
-  downloadRecording, discardRecording, setIsPreviewOpen,
   toggleWebcam, setWebcamPosition
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);

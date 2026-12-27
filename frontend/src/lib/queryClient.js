@@ -1,3 +1,4 @@
+import { api } from './apiClient';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // Create a client with optimized defaults
@@ -22,8 +23,8 @@ export const queryClient = new QueryClient({
             networkMode: 'offlineFirst',
         },
         mutations: {
-            // Retry mutations once on failure
-            retry: 1,
+            // A failed response does not mean a write was rejected.
+            retry: false,
             
             // Network mode for mutations
             networkMode: 'online',
@@ -71,7 +72,9 @@ export const invalidateProblems = () => {
 };
 
 export const invalidateUser = (userId) => {
-    queryClient.invalidateQueries({ queryKey: ['user', userId] });
+    queryClient.invalidateQueries({ queryKey: ['user', 'submissions', userId] });
+    queryClient.invalidateQueries({ queryKey: ['user', 'files', userId] });
+    queryClient.invalidateQueries({ queryKey: ['user', 'profile'] });
 };
 
 export const invalidateRooms = () => {
@@ -84,8 +87,11 @@ export const prefetchProblem = async (platform, id) => {
         ? queryKeys.problems.leetcode(id)
         : queryKeys.problems.codeforces(id);
     
+    const cf = String(id).match(/^(\d+)\/?([a-z][a-z0-9]*)$/i);
+    if (platform !== 'leetcode' && !cf) return;
     await queryClient.prefetchQuery({
         queryKey: key,
+        queryFn: () => platform === 'leetcode' ? api.problems.getLc(id) : api.problems.getCf(cf[1], cf[2]),
         staleTime: 10 * 60 * 1000, // 10 minutes for prefetch
     });
 };

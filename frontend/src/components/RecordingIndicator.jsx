@@ -360,73 +360,22 @@ const FloatingWebcamPreview = memo(function FloatingWebcamPreview({
 }) {
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
-  const [position, setPosition] = useState({ x: null, y: null });
+  const [position, setPosition] = useState(() => ({
+    x: webcamPosition?.endsWith("left") ? 20 : Math.max(0, window.innerWidth - 260),
+    y: webcamPosition?.startsWith("top") ? 80 : Math.max(0, window.innerHeight - 260)
+  }));
   const [size, setSize] = useState({ width: 240, height: 180 }); // Larger default
-  const [isVideoReady, setIsVideoReady] = useState(false);
-  const [previewStream, setPreviewStream] = useState(null);
+  const [readyStream, setReadyStream] = useState(null);
   const previewRef = useRef(null);
   const videoRef = useRef(null);
 
-  // Set webcam stream
   useEffect(() => {
-    if (!webcamStream) {
-      setPreviewStream(null);
-      setIsVideoReady(false);
-      return;
-    }
-
-    const cloned = webcamStream.clone();
-    setPreviewStream(cloned);
-    setIsVideoReady(false);
-
-    return () => {
-      cloned.getTracks().forEach(track => track.stop());
-    };
+    const video = videoRef.current;
+    if (!video || !webcamStream) return;
+    video.srcObject = webcamStream;
+    // The recording hook owns the tracks. Only detach this preview.
+    return () => { video.srcObject = null; };
   }, [webcamStream]);
-
-  useEffect(() => {
-    if (videoRef.current && previewStream) {
-      videoRef.current.srcObject = previewStream;
-      const onLoaded = () => {
-        setIsVideoReady(true);
-        videoRef.current.play().catch(() => {});
-      };
-      videoRef.current.onloadedmetadata = onLoaded;
-      videoRef.current.oncanplay = onLoaded;
-      videoRef.current.play().catch(() => {});
-      return () => {
-        if (videoRef.current) {
-          videoRef.current.onloadedmetadata = null;
-          videoRef.current.oncanplay = null;
-        }
-      };
-    }
-  }, [previewStream]);
-
-  // Initial position based on webcamPosition prop
-  useEffect(() => {
-    if (position.x === null && position.y === null) {
-      const margin = 20;
-      
-      let newPos;
-      switch (webcamPosition) {
-        case "top-left":
-          newPos = { x: margin, y: margin + 60 };
-          break;
-        case "top-right":
-          newPos = { x: window.innerWidth - size.width - margin, y: margin + 60 };
-          break;
-        case "bottom-left":
-          newPos = { x: margin, y: window.innerHeight - size.height - margin - 60 };
-          break;
-        case "bottom-right":
-        default:
-          newPos = { x: window.innerWidth - size.width - margin, y: window.innerHeight - size.height - margin - 60 };
-          break;
-      }
-      setPosition(newPos);
-    }
-  }, [webcamPosition, position.x, position.y, size.width, size.height]);
 
   const handleMouseDown = (e) => {
     // Check if clicking on resize handle
@@ -474,7 +423,6 @@ const FloatingWebcamPreview = memo(function FloatingWebcamPreview({
     };
   }, [isDragging, isResizing, size.width, size.height]);
 
-  if (position.x === null || position.y === null) return null;
 
   return (
     <div
@@ -497,9 +445,10 @@ const FloatingWebcamPreview = memo(function FloatingWebcamPreview({
         animation: "fadeIn 0.3s ease"
       }}
     >
-      {previewStream && previewStream.active ? (
+      {webcamStream?.active ? (
         <video
           ref={videoRef}
+          onCanPlay={() => setReadyStream(webcamStream)}
           autoPlay
           muted
           playsInline
@@ -523,7 +472,7 @@ const FloatingWebcamPreview = memo(function FloatingWebcamPreview({
           Camera loading...
         </div>
       )}
-      {!isVideoReady && previewStream && previewStream.active && (
+      {readyStream !== webcamStream && webcamStream?.active && (
         <div style={{
           position: "absolute",
           inset: 0,

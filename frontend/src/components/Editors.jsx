@@ -84,9 +84,9 @@ export default function Editors({
         } catch (e) { console.warn("Yjs binding cleanup warning:", e); }
         bindingRef.current = null;
     }
-    if (awarenessRef.current) { try { awarenessRef.current.destroy(); } catch (e) { } awarenessRef.current = null; }
-    if (providerRef.current) { try { providerRef.current.disconnect(); providerRef.current.destroy(); } catch (e) { } providerRef.current = null; }
-    if (docRef.current) { try { docRef.current.destroy(); } catch (e) { } docRef.current = null; }
+    if (awarenessRef.current) { try { awarenessRef.current.destroy(); } catch (e) { console.warn("Yjs cleanup failed:", e); } awarenessRef.current = null; }
+    if (providerRef.current) { try { providerRef.current.disconnect(); providerRef.current.destroy(); } catch (e) { console.warn("Yjs cleanup failed:", e); } providerRef.current = null; }
+    if (docRef.current) { try { docRef.current.destroy(); } catch (e) { console.warn("Yjs cleanup failed:", e); } docRef.current = null; }
     setIsSynced(false);
     editorRef.current = null;
   }, []);
@@ -105,7 +105,7 @@ export default function Editors({
     }
   }, [username, isSynced]);
 
-  const handleMount = useCallback((editor, monaco) => {
+  const handleMount = useCallback((editor) => {
     if (!activeFile) return;
     editorRef.current = editor;
 
@@ -219,9 +219,9 @@ export default function Editors({
         theme="cyber-dark" // USE CUSTOM THEME
         options={{...COMMON_OPTIONS, readOnly}}
         defaultValue="" 
-        onMount={(editor, monaco) => {
+        onMount={(editor) => {
             editor.getModel().setEOL(0);
-            handleMount(editor, monaco);
+            handleMount(editor);
         }} 
        />
     </div>

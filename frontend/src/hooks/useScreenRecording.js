@@ -38,22 +38,11 @@ export function useScreenRecording() {
   const screenVideoRef = useRef(null);
   const compositeAnimationRef = useRef(null);
 
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      stopRecording();
-      stopWebcam();
-      if (audioContextRef.current) {
-        audioContextRef.current.close();
-      }
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
-      if (compositeAnimationRef.current) {
-        cancelAnimationFrame(compositeAnimationRef.current);
-      }
-    };
-  }, []);
+  // Keep the original sources too. Stopping a mixed output does not stop
+  // the microphone or screen capture used to produce it.
+  const captureRef = useRef(null);
+  const cameraRef = useRef(null);
+  const cameraRequestRef = useRef(0);
 
   // Audio level visualization
   const startAudioVisualization = useCallback((stream) => {
@@ -93,6 +82,7 @@ export function useScreenRecording() {
 
   // Start webcam
   const startWebcam = useCallback(async () => {
+    const request = ++cameraRequestRef.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -102,6 +92,12 @@ export function useScreenRecording() {
         },
         audio: false // Audio handled separately
       });
+      if (request !== cameraRequestRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return null;
+      }
+      cameraRef.current?.getTracks().forEach(track => track.stop());
+      cameraRef.current = stream;
       stream.getVideoTracks().forEach(track => {
         track.enabled = true;
       });
@@ -117,12 +113,12 @@ export function useScreenRecording() {
 
   // Stop webcam
   const stopWebcam = useCallback(() => {
-    if (webcamStream) {
-      webcamStream.getTracks().forEach(track => track.stop());
-      setWebcamStream(null);
-    }
+    cameraRequestRef.current++;
+    cameraRef.current?.getTracks().forEach(track => track.stop());
+    cameraRef.current = null;
+    setWebcamStream(null);
     setWebcamEnabled(false);
-  }, [webcamStream]);
+  }, []);
 
   // Toggle webcam
   const toggleWebcam = useCallback(async () => {
@@ -252,6 +248,35 @@ export function useScreenRecording() {
     canvasRef.current = null;
   }, []);
 
+  const releaseCapture = useCallback(() => {
+    clearInterval(timerRef.current);
+    const capture = captureRef.current;
+    captureRef.current = null;
+    capture?.display?.getTracks().forEach(track => track.stop());
+    capture?.mic?.getTracks().forEach(track => track.stop());
+    capture?.mixer?.close().catch(() => {});
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    stopAudioVisualization();
+    stopCompositing();
+    stopWebcam();
+    setIsRecording(false);
+    setIsPaused(false);
+    setCountdownActive(false);
+  }, [stopAudioVisualization, stopCompositing, stopWebcam]);
+
+  const stopRecording = useCallback(() => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    releaseCapture();
+  }, [releaseCapture]);
+
+  useEffect(() => () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder) recorder.onstop = null;
+    stopRecording();
+  }, [stopRecording]);
+
   // Start countdown before recording
   const startCountdown = useCallback(() => {
     return new Promise((resolve) => {
@@ -283,6 +308,9 @@ export function useScreenRecording() {
       includeWebcam = false
     } = options;
 
+    if (captureRef.current || mediaRecorderRef.current) return;
+    const capture = {};
+    captureRef.current = capture;
     try {
       setRecordingError(null);
       setIsPreviewOpen(false);
@@ -322,7 +350,13 @@ export function useScreenRecording() {
 
       const displayStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
 
+      if (captureRef.current !== capture) {
+        displayStream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      capture.display = displayStream;
       const displayTrack = displayStream.getVideoTracks()[0];
+      displayTrack.onended = stopRecording;
       const displaySettings = displayTrack?.getSettings ? displayTrack.getSettings() : {};
       const compositeWidth = displaySettings.width || preset.width;
       const compositeHeight = displaySettings.height || preset.height;
@@ -331,6 +365,7 @@ export function useScreenRecording() {
       let activeWebcamStream = webcamStream;
       if (includeWebcam && !webcamStream) {
         activeWebcamStream = await startWebcam();
+        if (captureRef.current !== capture) return;
       }
 
       // Determine video stream (composite if webcam, otherwise just screen)
@@ -360,8 +395,13 @@ export function useScreenRecording() {
             }
           });
 
-          // Create AudioContext to mix audio
+          if (captureRef.current !== capture) {
+            audioStream.getTracks().forEach(track => track.stop());
+            return;
+          }
+          capture.mic = audioStream;
           const audioContext = new AudioContext();
+          capture.mixer = audioContext;
           const destination = audioContext.createMediaStreamDestination();
 
           // Add microphone
@@ -392,6 +432,8 @@ export function useScreenRecording() {
           startAudioVisualization(audioStream);
 
         } catch (audioError) {
+          if (captureRef.current !== capture) return;
+          capture.mic?.getTracks().forEach(track => track.stop());
           console.warn("Could not get microphone access:", audioError);
           // Continue without microphone
         }
@@ -399,14 +441,10 @@ export function useScreenRecording() {
 
       streamRef.current = combinedStream;
 
-      // Handle stream end (user stops sharing)
-      displayStream.getVideoTracks()[0].onended = () => {
-        stopRecording();
-      };
-
       // Show countdown
       if (showCountdown) {
         await startCountdown();
+        if (captureRef.current !== capture) return;
       }
 
       // Create MediaRecorder
@@ -430,24 +468,8 @@ export function useScreenRecording() {
       mediaRecorderRef.current.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: mimeType });
         
-        // Cleanup streams
-        if (streamRef.current) {
-          streamRef.current.getTracks().forEach(track => track.stop());
-        }
-        stopAudioVisualization();
-        stopCompositing();
-        
-        // Stop webcam to prevent duplicate video boxes in preview
-        if (webcamStream) {
-          webcamStream.getTracks().forEach(track => track.stop());
-          setWebcamStream(null);
-        }
-        setWebcamEnabled(false);
-        
-        // Set recording to false before showing preview to avoid
-        // both RecordingIndicator and RecordingPreview being visible
-        setIsRecording(false);
-        setIsPaused(false);
+        mediaRecorderRef.current = null;
+        if (captureRef.current === capture) releaseCapture();
         setRecordedBlob(blob);
         setIsPreviewOpen(true);
       };
@@ -469,11 +491,14 @@ export function useScreenRecording() {
       }, 1000);
 
     } catch (error) {
+      if (captureRef.current !== capture) return;
+      mediaRecorderRef.current = null;
+      releaseCapture();
       console.error("Recording error:", error);
       setRecordingError(error.message || "Failed to start recording");
       setIsRecording(false);
     }
-  }, [startCountdown, startAudioVisualization, stopAudioVisualization, webcamStream, startWebcam, startCompositing, stopCompositing, webcamPosition]);
+  }, [startCountdown, startAudioVisualization, webcamStream, startWebcam, startCompositing, stopRecording, releaseCapture]);
 
   // Pause recording
   const pauseRecording = useCallback(() => {
@@ -494,33 +519,6 @@ export function useScreenRecording() {
       }, 1000);
     }
   }, [isRecording, isPaused]);
-
-  // Stop recording
-  const stopRecording = useCallback(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-    }
-
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      // onstop callback will handle cleanup and state updates
-      mediaRecorderRef.current.stop();
-    } else {
-      // If recorder already inactive, clean up manually
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach(track => track.stop());
-      }
-      stopAudioVisualization();
-      stopCompositing();
-      // Stop webcam
-      if (webcamStream) {
-        webcamStream.getTracks().forEach(track => track.stop());
-        setWebcamStream(null);
-      }
-      setWebcamEnabled(false);
-      setIsRecording(false);
-      setIsPaused(false);
-    }
-  }, [stopAudioVisualization, stopCompositing, webcamStream]);
 
   // Download recording
   const downloadRecording = useCallback((filename = "codeplay-recording") => {

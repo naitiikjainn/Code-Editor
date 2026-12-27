@@ -1,14 +1,12 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { X, Save, KeyRound, Radio } from "lucide-react"; // Import Radio icon
 
 export default function SettingsModal({ isOpen, onClose }) {
-  const [cppTemplate, setCppTemplate] = useState("");
+  return isOpen ? <TemplateSettings onClose={onClose} /> : null;
+}
 
-  useEffect(() => {
-    if (isOpen) {
-      setCppTemplate(localStorage.getItem("user_cpp_template") || "");
-    }
-  }, [isOpen]);
+function TemplateSettings({ onClose }) {
+  const [cppTemplate, setCppTemplate] = useState(() => localStorage.getItem("user_cpp_template") || "");
 
   const handleSave = () => {
     localStorage.setItem("user_cpp_template", cppTemplate);
@@ -17,7 +15,6 @@ export default function SettingsModal({ isOpen, onClose }) {
     alert("Settings Saved!");
   };
 
-  if (!isOpen) return null;
 
   return (
     <div style={{

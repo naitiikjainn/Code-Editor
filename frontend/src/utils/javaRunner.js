@@ -21,7 +21,7 @@ export function generateJavaRunner(userCode, problem) {
     const code = snippet.code;
 
     // Regex to find: public returnType methodName(type1 arg1, type2 arg2, ...)
-    const signatureRegex = /public\s+([a-zA-Z0-9_<>,\[\]\s]+)\s+([a-zA-Z0-9_]+)\s*\(([^)]*)\)/m;
+    const signatureRegex = /public\s+([a-zA-Z0-9_<>,[\]\s]+)\s+([a-zA-Z0-9_]+)\s*\(([^)]*)\)/m;
     const match = code.match(signatureRegex);
 
     if (!match) {

@@ -1,47 +1,5 @@
-import React, { Suspense, lazy, useState, useEffect } from 'react';
-
-/**
- * Enhanced lazy loading with retry, timeout, and error boundary
- * 
- * @param {Function} importFn - Dynamic import function () => import('./Component')
- * @param {Object} options - Options
- * @param {number} options.retries - Number of retries on failure
- * @param {number} options.retryDelay - Delay between retries in ms
- * @param {number} options.timeout - Timeout in ms (0 = no timeout)
- */
-export const lazyWithRetry = (importFn, options = {}) => {
-    const {
-        retries = 3,
-        retryDelay = 1000,
-        timeout = 10000,
-    } = options;
-
-    return lazy(() => {
-        const attempt = async (retriesLeft) => {
-            try {
-                // Add timeout if specified
-                if (timeout > 0) {
-                    return await Promise.race([
-                        importFn(),
-                        new Promise((_, reject) =>
-                            setTimeout(() => reject(new Error('Component load timeout')), timeout)
-                        ),
-                    ]);
-                }
-                return await importFn();
-            } catch (error) {
-                if (retriesLeft > 0) {
-                    // Wait before retrying
-                    await new Promise(resolve => setTimeout(resolve, retryDelay));
-                    return attempt(retriesLeft - 1);
-                }
-                throw error;
-            }
-        };
-
-        return attempt(retries);
-    });
-};
+import React, { Suspense, useEffect } from 'react';
+import { preloadComponent } from './lazyHelpers';
 
 /**
  * Default loading fallback component
@@ -175,44 +133,15 @@ export const LazyComponent = ({
 }) => (
     <LazyErrorBoundary fallback={errorFallback}>
         <Suspense fallback={fallback}>
-            <Component {...props} />
+            {React.createElement(Component, props)}
         </Suspense>
     </LazyErrorBoundary>
 );
 
 /**
- * Preload a lazy component
- * Call this to start loading a component before it's needed
- */
-export const preloadComponent = (lazyComponent) => {
-    // Trigger the import
-    lazyComponent._payload?._result?.();
-};
-
-/**
- * Hook for preloading components on hover/focus
- */
-export const usePreload = (lazyComponent) => {
-    const [preloaded, setPreloaded] = useState(false);
-
-    const preload = () => {
-        if (!preloaded) {
-            preloadComponent(lazyComponent);
-            setPreloaded(true);
-        }
-    };
-
-    return {
-        onMouseEnter: preload,
-        onFocus: preload,
-    };
-};
-
-/**
  * Component that preloads when it enters viewport
  */
 export const PreloadOnVisible = ({ component, children }) => {
-    const [shouldLoad, setShouldLoad] = useState(false);
     const ref = React.useRef(null);
 
     useEffect(() => {
@@ -220,7 +149,6 @@ export const PreloadOnVisible = ({ component, children }) => {
             ([entry]) => {
                 if (entry.isIntersecting) {
                     preloadComponent(component);
-                    setShouldLoad(true);
                     observer.disconnect();
                 }
             },
@@ -235,15 +163,4 @@ export const PreloadOnVisible = ({ component, children }) => {
     }, [component]);
 
     return <div ref={ref}>{children}</div>;
-};
-
-export default {
-    lazyWithRetry,
-    DefaultLoadingFallback,
-    SkeletonLoader,
-    LazyErrorBoundary,
-    LazyComponent,
-    preloadComponent,
-    usePreload,
-    PreloadOnVisible,
 };
