@@ -11,14 +11,15 @@ const code = "class Solution:\n    pass\n# int main() {";
 const solution = prepareLeetCodeSubmission(problem, "python", code);
 const accepted = { state: "SUCCESS", status_msg: "Accepted" };
 
-test("old room links redirect only from the production alias to a helper-enabled host", () => {
+test("the old homepage and room links redirect only from the production alias to a helper-enabled host", () => {
     const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
-    const redirect = config.redirects.find(rule => rule.has?.some(condition =>
-        condition.type === "host" && condition.value === "code-editor-phi-two.vercel.app"));
-    assert.equal(redirect.source, "/:path*");
-    assert.equal(redirect.destination, "https://www.cod-play.tech/:path*");
     const bridge = JSON.parse(script("manifest.json")).content_scripts.find(entry => entry.js.includes("content.js"));
-    assert.ok(bridge.matches.includes(new URL(redirect.destination).origin + "/*"));
+    for (const path of ["/", "/:path*"]) {
+        const redirect = config.redirects.find(rule => rule.source === path);
+        assert.deepEqual(redirect.has, [{ type: "host", value: "code-editor-phi-two.vercel.app" }]);
+        assert.equal(redirect.destination, "https://www.cod-play.tech" + path);
+        assert.ok(bridge.matches.includes(new URL(redirect.destination).origin + "/*"));
+    }
 });
 
 test("uses internal IDs and the editor's exact code and language", () => {

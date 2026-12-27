@@ -1,6 +1,12 @@
 {
   "redirects": [
     {
+      "source": "/",
+      "has": [{ "type": "host", "value": "code-editor-phi-two.vercel.app" }],
+      "destination": "https://www.cod-play.tech/",
+      "permanent": false
+    },
+    {
       "source": "/:path*",
       "has": [{ "type": "host", "value": "code-editor-phi-two.vercel.app" }],
       "destination": "https://www.cod-play.tech/:path*",
